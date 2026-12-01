@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/tenant"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/tenant"
 )
 
 func TestControlPlane(t *testing.T) {

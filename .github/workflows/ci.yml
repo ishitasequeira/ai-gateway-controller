@@ -9,6 +9,9 @@ permissions:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-gateway-controller
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
 
@@ -20,22 +23,26 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v6
         with:
-          go-version-file: go.mod
+          go-version-file: ai-gateway-controller/go.mod
           cache: true
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: ${{ steps.golangci-version.outputs.version }}
+          working-directory: ai-gateway-controller
 
   govulncheck:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-gateway-controller
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v6
         with:
-          go-version-file: go.mod
+          go-version-file: ai-gateway-controller/go.mod
           cache: true
 
       - name: Run govulncheck (non-blocking until Go toolchain is bumped)
@@ -43,12 +50,15 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-gateway-controller
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v6
         with:
-          go-version-file: go.mod
+          go-version-file: ai-gateway-controller/go.mod
           cache: true
 
       - name: Run tests
@@ -60,8 +70,8 @@ jobs:
         with:
           name: ai-gateway-controller-coverage
           path: |
-            coverage.out
-            coverage.html
+            ai-gateway-controller/coverage.out
+            ai-gateway-controller/coverage.html
           retention-days: 30
 
   test-envtest:
@@ -76,7 +86,7 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: ai-gateway-controller/go.mod
           cache: true
 
       - name: Verify vendored CRDs match their pins
@@ -84,27 +94,32 @@ jobs:
         run: sha256sum --check --strict SHA256SUMS
 
       - name: Test control-plane scenarios
+        working-directory: ai-gateway-controller
         run: make test-envtest
 
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-gateway-controller
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v6
         with:
-          go-version-file: go.mod
+          go-version-file: ai-gateway-controller/go.mod
           cache: true
 
       - name: Build manager binary
-        # strictfipsruntime is a Red Hat UBI go-toolset experiment; stock
-        # actions/setup-go does not support it.
         env:
           GO_STRICTFIPS: "false"
         run: make binary
 
   verify-manifests:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-gateway-controller
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
 
@@ -122,6 +137,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    defaults:
+      run:
+        working-directory: ai-gateway-controller
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,7 +147,7 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: ai-gateway-controller/go.mod
           cache: true
 
       - name: Verify generated API artifacts
@@ -155,4 +173,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
       # shellcheck ships preinstalled on the ubuntu-latest runner image.
       - name: shellcheck
-        run: find hack -name '*.sh' -print0 | xargs -0 -r shellcheck
+        run: find ai-gateway-controller/hack -name '*.sh' -print0 | xargs -0 -r shellcheck

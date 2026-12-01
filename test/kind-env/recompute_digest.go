@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/envelope"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/envelope"
 )
 
 func main() {

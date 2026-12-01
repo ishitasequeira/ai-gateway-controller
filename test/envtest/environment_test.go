@@ -25,9 +25,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	aigatewayv1alpha1 "github.com/opendatahub-io/ai-gateway-controller/api/aigateway/v1alpha1"
-	inferencev1alpha1 "github.com/opendatahub-io/ai-gateway-controller/api/inference/v1alpha1"
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/render"
+	aigatewayv1alpha1 "github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/api/aigateway/v1alpha1"
+	inferencev1alpha1 "github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/api/inference/v1alpha1"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/render"
 )
 
 // controllerIdentity is the ServiceAccount bound by the shipped ClusterRoleBinding.

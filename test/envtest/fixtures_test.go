@@ -20,11 +20,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	aigatewayv1alpha1 "github.com/opendatahub-io/ai-gateway-controller/api/aigateway/v1alpha1"
-	inferencev1alpha1 "github.com/opendatahub-io/ai-gateway-controller/api/inference/v1alpha1"
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/envelope"
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/publisher"
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/tenant"
+	aigatewayv1alpha1 "github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/api/aigateway/v1alpha1"
+	inferencev1alpha1 "github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/api/inference/v1alpha1"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/envelope"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/publisher"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/tenant"
 )
 
 // externalModelFinalizer is pinned rather than imported: it is stored on live

@@ -22,9 +22,9 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1alpha1 "github.com/opendatahub-io/ai-gateway-controller/api/inference/v1alpha1"
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/envelope"
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/resolver"
+	v1alpha1 "github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/api/inference/v1alpha1"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/envelope"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/resolver"
 )
 
 type stringList []string

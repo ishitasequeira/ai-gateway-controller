@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	aigatewayv1alpha1 "github.com/opendatahub-io/ai-gateway-controller/api/aigateway/v1alpha1"
+	aigatewayv1alpha1 "github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/api/aigateway/v1alpha1"
 )
 
 // testGuardrailTimeoutAdmission checks that accepted timeouts remain readable by typed clients.

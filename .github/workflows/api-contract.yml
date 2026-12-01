@@ -36,14 +36,14 @@ jobs:
   crd-contract-inference:
     uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-crd-check.yml@latest
     with:
-      crd-glob: config/crd/bases/*.yaml
+      crd-glob: ai-gateway-controller/config/crd/bases/*.yaml
       baseline-refs: 4fde3ae0af2d21debb8bfc18b3948149ed705e57 # RHOAI 3.6 release baseline
       mode: enforce
 
   crd-contract-aigateway:
     uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-crd-check.yml@latest
     with:
-      crd-glob: config/self/crd/bases/*.yaml
+      crd-glob: ai-gateway-controller/config/self/crd/bases/*.yaml
       baseline-refs: 4fde3ae0af2d21debb8bfc18b3948149ed705e57 # RHOAI 3.6 release baseline
       mode: enforce
 
@@ -51,8 +51,8 @@ jobs:
     uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-coverage-check.yml@latest
     with:
       crd-globs: >-
-        config/crd/bases/*.yaml
-        config/self/crd/bases/*.yaml
+        ai-gateway-controller/config/crd/bases/*.yaml
+        ai-gateway-controller/config/self/crd/bases/*.yaml
       # Envtest fixtures copied from other projects — not CRDs this repository ships.
       crd-exclude-globs: test/envtest/testdata/crds/*.yaml
       baseline-refs: 4fde3ae0af2d21debb8bfc18b3948149ed705e57 # RHOAI 3.6 release baseline

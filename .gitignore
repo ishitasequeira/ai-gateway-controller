@@ -1,6 +1,8 @@
 # Build artifacts
 /bin/
 /dist/
+/ai-gateway-controller/bin/
+/ai-gateway-controller/manager
 
 # Go
 *.exe

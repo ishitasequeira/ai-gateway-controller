@@ -15,7 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/tenant"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/tenant"
 )
 
 func TestMaasTenantConfigSchemaPreservesAPITranslation(t *testing.T) {

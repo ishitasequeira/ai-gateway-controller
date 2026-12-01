@@ -11,9 +11,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/controller"
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/guardrail"
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/tenant"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/controller"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/guardrail"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/tenant"
 )
 
 // guardrailResyncInterval is short enough that scenarios driven by the resync
@@ -27,7 +27,7 @@ import (
 const guardrailResyncInterval = time.Second
 
 const (
-	repoRoot            = "../.."
+	repoRoot            = "../../ai-gateway-controller"
 	controllerNamespace = "opendatahub"
 	maasNamespace       = "ai-tenants"
 	eventuallyTimeout   = 15 * time.Second

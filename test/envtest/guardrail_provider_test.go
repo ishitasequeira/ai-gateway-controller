@@ -12,7 +12,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/opendatahub-io/ai-gateway-controller/pkg/guardrail"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/guardrail"
 )
 
 // enableAuthAnnotation is what makes TrustyAI publish status.endpoint on a

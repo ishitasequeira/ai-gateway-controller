@@ -1,0 +1,615 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+*/
+
+package tenant
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/envelope"
+	"github.com/opendatahub-io/ai-gateway-controller/ai-gateway-controller/pkg/resolver"
+)
+
+const extprocCredentialDir = "/etc/praxis/credentials" //nolint:gosec // fixed non-secret mount path
+const anthropicTranslationResponseMaxBytes = 1 << 20
+
+// anthropicTranslationAccumulationOverhead is extra headroom above the request
+// body budget so model-rewrite can retain the original request while emitting
+// the translated body under the same server max_body_bytes ceiling family.
+const anthropicTranslationAccumulationOverhead = 64 << 10
+
+type extprocCredential struct {
+	name      string
+	namespace string
+	key       string
+	strategy  string
+	// header is the provider-boundary request header the credential_inject
+	// filter injects the credential into. Empty for strategies that fix their
+	// header filter-side (bearer_token → Authorization: Bearer); set for
+	// apikey providers that diverge from the filter default (e.g. Azure's
+	// api-key). See envelope.defaultAuthHeaders.
+	header string
+	file   string
+}
+
+const extprocConfigHashAnnotation = "ai-gateway-controller.opendatahub.io/extproc-config-sha256"
+
+// configureSharedExtProc renders the shared post-auth chain from the
+// authoritative MaasTenantConfig permission. The translation filters are
+// restricted to Anthropic Messages requests and do not change the dedicated
+// ExternalModel processor. maxBodyBytes bounds stream_usage_inject buffering
+// (and related translation filters when enabled). responseBodyMode sets the
+// shared ipp Envoy response_body_mode (see resolveExtProcResponseBodyMode).
+func configureSharedExtProc(resources []unstructured.Unstructured, tenantID, gatewayNamespace string, apiTranslation bool, maxBodyBytes int64, responseBodyMode string) error {
+	wantCM := PayloadProcessingPluginsConfigMapForTenant(tenantID)
+	wantDeploy := PayloadProcessingDeploymentName(tenantID)
+	var configMap *unstructured.Unstructured
+	var deployment *unstructured.Unstructured
+	for i := range resources {
+		resource := &resources[i]
+		if resource.GetNamespace() != gatewayNamespace {
+			continue
+		}
+		if configMap == nil && resource.GetKind() == "ConfigMap" && resource.GetName() == wantCM {
+			configMap = resource
+		}
+		if deployment == nil && resource.GetKind() == "Deployment" && resource.GetName() == wantDeploy {
+			deployment = resource
+		}
+	}
+	if configMap == nil || deployment == nil {
+		return errors.New("shared ExtProc resources are missing the plugin ConfigMap or Deployment")
+	}
+	if err := configureSharedExtProcResponseMode(resources, tenantID, responseBodyMode, apiTranslation); err != nil {
+		return err
+	}
+	data, found, err := unstructured.NestedStringMap(configMap.Object, "data")
+	if err != nil {
+		return fmt.Errorf("read shared ExtProc ConfigMap data: %w", err)
+	}
+	if !found {
+		return errors.New("shared ExtProc ConfigMap data is missing")
+	}
+	config := sharedExtProcConfig(apiTranslation, maxBodyBytes)
+	data["extproc.yaml"] = config
+	if err := unstructured.SetNestedStringMap(configMap.Object, data, "data"); err != nil {
+		return fmt.Errorf("write shared ExtProc ConfigMap data: %w", err)
+	}
+	configHash := sha256.Sum256([]byte(config))
+	if err := unstructured.SetNestedField(deployment.Object, hex.EncodeToString(configHash[:]), "spec", "template", "metadata", "annotations", extprocConfigHashAnnotation); err != nil {
+		return fmt.Errorf("write shared ExtProc config hash: %w", err)
+	}
+	return nil
+}
+
+// configureSharedExtProcResponseMode sets the shared ipp response_body_mode.
+// The shared inference HTTPRoutes are not owned here and do not have a stable
+// controller-provided route identity, so a route-level override cannot be
+// safely attached by this reconciler. responseBodyMode comes from
+// resolveExtProcResponseBodyMode (default STREAMED).
+func configureSharedExtProcResponseMode(resources []unstructured.Unstructured, tenantID, responseBodyMode string, apiTranslation bool) error {
+	want := responseBodyMode
+	if want == "" {
+		want = DefaultExtProcResponseBodyMode
+	}
+	var routeCacheAction string
+	if apiTranslation {
+		// Messages path rewrite needs route-cache retention.
+		routeCacheAction = "RETAIN"
+	}
+	filterName := PayloadProcessingEnvoyFilterName(tenantID)
+	filterFound := false
+	patched := 0
+	for i := range resources {
+		filter := &resources[i]
+		if filter.GetKind() != "EnvoyFilter" || filter.GetName() != filterName {
+			continue
+		}
+		filterFound = true
+		patches, found, err := unstructured.NestedSlice(filter.Object, "spec", "configPatches")
+		if err != nil {
+			return fmt.Errorf("read shared ExtProc EnvoyFilter %q configPatches: %w", filterName, err)
+		}
+		if !found {
+			return fmt.Errorf("shared ExtProc EnvoyFilter %q configPatches are missing", filterName)
+		}
+		for patchIndex, raw := range patches {
+			patch, ok := raw.(map[string]any)
+			if !ok || patch["applyTo"] != "HTTP_FILTER" {
+				continue
+			}
+			name, found, err := unstructured.NestedString(patch, "patch", "value", "name")
+			if err != nil {
+				return fmt.Errorf("read shared ExtProc HTTP_FILTER patch %d name: %w", patchIndex, err)
+			}
+			if !found || name != "envoy.filters.http.ext_proc.ipp" {
+				continue
+			}
+			if err := unstructured.SetNestedField(patch, want, "patch", "value", "typed_config", "processing_mode", "response_body_mode"); err != nil {
+				return fmt.Errorf("set shared ipp response_body_mode in patch %d: %w", patchIndex, err)
+			}
+			if routeCacheAction != "" {
+				if err := unstructured.SetNestedField(patch, routeCacheAction, "patch", "value", "typed_config", "route_cache_action"); err != nil {
+					return fmt.Errorf("set shared ipp route_cache_action in patch %d: %w", patchIndex, err)
+				}
+			} else {
+				unstructured.RemoveNestedField(patch, "patch", "value", "typed_config", "route_cache_action")
+			}
+			patched++
+		}
+		if err := unstructured.SetNestedSlice(filter.Object, patches, "spec", "configPatches"); err != nil {
+			return fmt.Errorf("write shared ExtProc EnvoyFilter %q configPatches: %w", filterName, err)
+		}
+	}
+	if !filterFound || patched == 0 {
+		return fmt.Errorf("shared ExtProc EnvoyFilter %q has no ipp HTTP_FILTER patches", filterName)
+	}
+	return nil
+}
+
+// sharedExtProcConfig renders the shared post-auth Praxis configuration.
+// Injects stream_options.include_usage into streamed Chat
+// Completions requests, so the final chunk reports token usage and token rate
+// limits count streams, as IPP did.
+// It starts the ipp chain with the conditional MaaS header guard, then adds
+// request IDs and, when permitted, the Anthropic-client → Chat Completions
+// filters; the injection runs first and does not touch the
+// Messages requests they translate.
+// This runtime render owns the effective static chain because it
+// replaces the vendored ConfigMap value during reconciliation. The shared
+// ipp response mode defaults to STREAMED so SSE reaches clients
+// progressively while response-path plugins (metering, Messages SSE
+// translation) still see body chunks. Retaining the route cache stays scoped
+// to translation-enabled tenants because only that shared path rewrites
+// Messages requests. The separate ipp-pre mode and ExternalModel processor
+// are unchanged.
+//
+// apiTranslation enables the Anthropic Messages translation filters.
+// maxBodyBytes bounds stream_usage_inject (and related translation buffers).
+//
+// Returns the deterministic Praxis YAML configuration for the shared ipp
+// processor.
+func sharedExtProcConfig(apiTranslation bool, maxBodyBytes int64) string {
+	var b strings.Builder
+	b.WriteString("server:\n")
+	b.WriteString("  grpc_address: \"0.0.0.0:9004\"\n")
+	b.WriteString("  health_address: \"0.0.0.0:50052\"\n")
+	b.WriteString("  metrics_address: \"0.0.0.0:9090\"\n")
+	// Metrics auth must stay off for this chain. This deployment runs as the
+	// post-auth ServiceAccount with automountServiceAccountToken: false (see
+	// pkg/tenant/rename.go), so Praxis cannot build the TokenReview/SAR client:
+	// with the upstream default (enabled: true) it exits at startup before the
+	// gRPC listener opens, and the pod CrashLoops, taking tenant inference
+	// down. The pre-auth chain keeps auth enabled from the vendored
+	// pre-extproc.yaml because it uses the shared, bound ServiceAccount. Do not
+	// "fix" this by binding the post-auth ServiceAccount - it must hold no API
+	// permissions.
+	b.WriteString("  metrics_auth:\n    enabled: false\n")
+	// Bound every buffered body at the server, matching the vendored ODH
+	// ConfigMap. Do not set insecure_options.allow_unbounded_body: after
+	// RHOAIENG-102139 that flag leaves streamed bodies uncapped.
+	fmt.Fprintf(&b, "  max_body_bytes: %d\n", maxBodyBytes)
+	b.WriteString("  tls:\n")
+	b.WriteString("    mode: provided\n")
+	b.WriteString("    cert_path: /etc/tls/private/tls.crt\n")
+	b.WriteString("    key_path: /etc/tls/private/tls.key\n\n")
+	b.WriteString("filter_chains:\n")
+	b.WriteString("  - name: ipp\n")
+	b.WriteString("    filters:\n")
+	b.WriteString("      - filter: headers\n")
+	b.WriteString("        conditions:\n")
+	b.WriteString("          - unless:\n")
+	b.WriteString("              path_prefix: /maas-api/v1\n")
+	b.WriteString("          - unless:\n")
+	b.WriteString("              path_prefix: /maas-api/health\n")
+	b.WriteString("          - unless:\n")
+	b.WriteString("              path_prefix: /v1/models\n")
+	b.WriteString("          - unless:\n")
+	b.WriteString("              path_prefix: /v1/subscriptions\n")
+	b.WriteString("          - unless:\n")
+	b.WriteString("              path_prefix: /v1/api-keys\n")
+	b.WriteString("          - unless:\n")
+	b.WriteString("              path: /v1/me\n")
+	b.WriteString("        request_remove:\n")
+	for _, header := range guardedRequestHeaders {
+		fmt.Fprintf(&b, "          - %s\n", header)
+	}
+	b.WriteString("      - filter: request_id\n")
+	writeStreamUsageInject(&b, maxBodyBytes)
+	if apiTranslation {
+		b.WriteString("      - filter: anthropic_messages_request\n")
+		b.WriteString("        on_invalid: reject\n")
+		b.WriteString("        conditions:\n")
+		b.WriteString("          - when:\n")
+		b.WriteString("              path: \"/v1/messages\"\n")
+		b.WriteString("      - filter: anthropic_messages_to_chat_completions\n")
+		b.WriteString("        max_body_bytes: 1048576\n")
+		b.WriteString("        conditions:\n")
+		b.WriteString("          - when:\n")
+		b.WriteString("              path: \"/v1/messages\"\n")
+		b.WriteString("      - filter: anthropic_messages_to_chat_completions_stream\n")
+		fmt.Fprintf(&b, "        max_partial_event_bytes: %d\n", maxBodyBytes)
+		b.WriteString("        max_tool_blocks: 10000\n")
+		b.WriteString("        conditions:\n")
+		b.WriteString("          - when:\n")
+		b.WriteString("              path: \"/v1/messages\"\n")
+		b.WriteString("        response_conditions:\n")
+		b.WriteString("          - when:\n")
+		b.WriteString("              headers:\n")
+		b.WriteString("                content-type: \"text/event-stream\"\n")
+		b.WriteString("      - filter: headers\n")
+		b.WriteString("        request_remove:\n")
+		b.WriteString("          - x-api-key\n")
+		b.WriteString("        conditions:\n")
+		b.WriteString("          - when:\n")
+		b.WriteString("              path: \"/v1/messages\"\n")
+		b.WriteString("      - filter: path_rewrite\n")
+		b.WriteString("        replace:\n")
+		b.WriteString("          pattern: \"^/v1/messages$\"\n")
+		b.WriteString("          replacement: \"/v1/chat/completions\"\n")
+		b.WriteString("        conditions:\n")
+		b.WriteString("          - when:\n")
+		b.WriteString("              path: \"/v1/messages\"\n")
+	}
+	return b.String()
+}
+
+// writeStreamUsageInject renders the stream_usage_inject filter. It needs the
+// complete request body, which both chains receive in BUFFERED mode.
+func writeStreamUsageInject(b *strings.Builder, maxBodyBytes int64) {
+	b.WriteString("      - filter: stream_usage_inject\n")
+	fmt.Fprintf(b, "        max_body_bytes: %d\n", maxBodyBytes)
+}
+
+// configureExternalModelExtProc completes the dedicated ExternalModel ExtProc
+// render with tenant-specific routing and credential references. The upstream
+// MaaS/KServe post-auth workload is intentionally not modified. Secret values
+// are never read: kubelet projects the referenced Secret into this workload and
+// credential_inject reads the mounted file at request time.
+func configureExternalModelExtProc(resources []unstructured.Unstructured, tenantID, namespace string, candidates []envelope.Candidate, apiTranslationEnabled bool, maxBodyBytes int64) error {
+	credentials, err := extprocCredentials(namespace, candidates)
+	if err != nil {
+		return err
+	}
+	config := extprocPostAuthConfig(candidates, credentials, apiTranslationEnabled, maxBodyBytes)
+
+	var configMap *unstructured.Unstructured
+	var deployment *unstructured.Unstructured
+	for i := range resources {
+		resource := &resources[i]
+		if configMap == nil && resource.GetNamespace() == namespace && resource.GetKind() == "ConfigMap" && strings.HasPrefix(resource.GetName(), PayloadProcessingExternalModelName+"-plugins") {
+			configMap = resource
+		}
+		if deployment == nil && resource.GetNamespace() == namespace && resource.GetKind() == "Deployment" && strings.HasPrefix(resource.GetName(), PayloadProcessingExternalModelName) {
+			deployment = resource
+		}
+	}
+	if configMap == nil || deployment == nil {
+		return errors.New("post-auth ExtProc resources are missing the plugin ConfigMap or Deployment")
+	}
+	data, found, err := unstructured.NestedStringMap(configMap.Object, "data")
+	if err != nil {
+		return fmt.Errorf("read post-auth ExtProc ConfigMap data: %w", err)
+	}
+	if !found {
+		return errors.New("post-auth ExtProc ConfigMap data is missing")
+	}
+	data["extproc.yaml"] = config
+	if err := unstructured.SetNestedStringMap(configMap.Object, data, "data"); err != nil {
+		return fmt.Errorf("write post-auth ExtProc ConfigMap data: %w", err)
+	}
+	if err := configureExternalModelRequestOrdering(resources, tenantID); err != nil {
+		return err
+	}
+	configHash := sha256.Sum256([]byte(config))
+	if err := unstructured.SetNestedField(deployment.Object, hex.EncodeToString(configHash[:]), "spec", "template", "metadata", "annotations", extprocConfigHashAnnotation); err != nil {
+		return fmt.Errorf("write post-auth ExtProc config hash: %w", err)
+	}
+
+	if len(credentials) == 0 {
+		return nil
+	}
+	volumes, _, err := unstructured.NestedSlice(deployment.Object, "spec", "template", "spec", "volumes")
+	if err != nil {
+		return fmt.Errorf("read post-auth ExtProc volumes: %w", err)
+	}
+	projectedSources := make([]any, 0, len(credentials))
+	projectedFiles := map[string]bool{}
+	for _, credential := range credentials {
+		if projectedFiles[credential.file] {
+			continue
+		}
+		projectedFiles[credential.file] = true
+		projectedSources = append(projectedSources, map[string]any{
+			"secret": map[string]any{
+				"name":  credential.name,
+				"items": []any{map[string]any{"key": credential.key, "path": strings.TrimPrefix(credential.file, extprocCredentialDir+"/")}},
+			},
+		})
+	}
+	volumes = appendOrReplaceNamedVolume(volumes, "provider-credentials", map[string]any{
+		"name":      "provider-credentials",
+		"projected": map[string]any{"sources": projectedSources},
+	})
+	if err := unstructured.SetNestedSlice(deployment.Object, volumes, "spec", "template", "spec", "volumes"); err != nil {
+		return fmt.Errorf("write post-auth ExtProc volumes: %w", err)
+	}
+	containers, found, err := unstructured.NestedSlice(deployment.Object, "spec", "template", "spec", "containers")
+	if err != nil || !found || len(containers) == 0 {
+		if err == nil {
+			err = errors.New("containers are missing")
+		}
+		return fmt.Errorf("read post-auth ExtProc containers: %w", err)
+	}
+	container, ok := containers[0].(map[string]any)
+	if !ok {
+		return errors.New("post-auth ExtProc first container is malformed")
+	}
+	mounts, _, err := unstructured.NestedSlice(container, "volumeMounts")
+	if err != nil {
+		return fmt.Errorf("read post-auth ExtProc volume mounts: %w", err)
+	}
+	mounts = appendOrReplaceNamedVolume(mounts, "provider-credentials", map[string]any{
+		"name": "provider-credentials", "mountPath": extprocCredentialDir, "readOnly": true,
+	})
+	if err := unstructured.SetNestedSlice(container, mounts, "volumeMounts"); err != nil {
+		return fmt.Errorf("write post-auth ExtProc volume mounts: %w", err)
+	}
+	containers[0] = container
+	if err := unstructured.SetNestedSlice(deployment.Object, containers, "spec", "template", "spec", "containers"); err != nil {
+		return fmt.Errorf("write post-auth ExtProc containers: %w", err)
+	}
+	return nil
+}
+
+// ExternalModelRuntimeCandidates converts the resolved home-model routes to
+// the candidate set used by the dedicated ExtProc. API translation metadata
+// is included only when the tenant enabled the corresponding filters, matching
+// the configuration mounted by configureExternalModelExtProc.
+func ExternalModelRuntimeCandidates(routes *resolver.ResolvedRouteSet, apiTranslationEnabled bool) ([]envelope.Candidate, error) {
+	if routes == nil {
+		return nil, errors.New("ExternalModel runtime routes are required")
+	}
+	candidates := make([]envelope.Candidate, 0, len(routes.Routes()))
+	for _, route := range routes.Routes() {
+		strategy, header, err := envelope.StrategyFor(route)
+		if err != nil {
+			return nil, fmt.Errorf("resolve ExtProc runtime credential for model %s provider %s: %w", route.Model, route.Provider, err)
+		}
+		candidate := envelope.Candidate{
+			Cluster: route.Cluster, StableID: envelope.CandidateStableID(route.Model, route.Provider),
+			Kind: "inference_model", Name: route.ClientName, Fresh: true,
+		}
+		if apiTranslationEnabled {
+			candidate.APIFormat = route.APIFormat
+			candidate.Path = route.Path
+			candidate.TargetModel = route.TargetModel
+		}
+		if strategy != "" {
+			candidate.Credential = &envelope.Credential{
+				Strategy: strategy, Header: header,
+				SecretRef: envelope.SecretRef{Name: route.SecretName, Namespace: route.Namespace, Key: route.SecretKey},
+			}
+		}
+		candidates = append(candidates, candidate)
+	}
+	return candidates, nil
+}
+
+// ExternalModelExtProcConfigHash returns the rollout hash for a candidate set
+// using the same translation setting and body budget as the rendered
+// ExternalModel config.
+func ExternalModelExtProcConfigHash(namespace string, candidates []envelope.Candidate, apiTranslationEnabled bool, maxBodyBytes int64) (string, error) {
+	_, configHash, err := ExternalModelExtProcConfig(namespace, candidates, apiTranslationEnabled, maxBodyBytes)
+	if err != nil {
+		return "", err
+	}
+	return configHash, nil
+}
+
+// ExternalModelExtProcConfig returns the exact ExtProc YAML for the supplied
+// candidate set, translation setting, and body budget.
+func ExternalModelExtProcConfig(namespace string, candidates []envelope.Candidate, apiTranslationEnabled bool, maxBodyBytes int64) (string, string, error) {
+	credentials, err := extprocCredentials(namespace, candidates)
+	if err != nil {
+		return "", "", err
+	}
+	config := extprocPostAuthConfig(candidates, credentials, apiTranslationEnabled, maxBodyBytes)
+	digest := sha256.Sum256([]byte(config))
+	return config, hex.EncodeToString(digest[:]), nil
+}
+
+// configureExternalModelRequestOrdering removes early body delivery. The route
+// uses BUFFERED mode when translation is enabled, so Envoy supplies a complete
+// body without deferring its header response.
+func configureExternalModelRequestOrdering(resources []unstructured.Unstructured, tenantID string) error {
+	wantFilter := PayloadProcessingExternalModelFilterNameForTenant(tenantID)
+	filterFound := false
+	patched := 0
+	for i := range resources {
+		filter := &resources[i]
+		if filter.GetKind() != "EnvoyFilter" || filter.GetName() != wantFilter {
+			continue
+		}
+		filterFound = true
+		patches, found, err := unstructured.NestedSlice(filter.Object, "spec", "configPatches")
+		if err != nil {
+			return fmt.Errorf("read ExternalModel EnvoyFilter %q configPatches: %w", wantFilter, err)
+		}
+		if !found {
+			return fmt.Errorf("ExternalModel EnvoyFilter %q configPatches are missing", wantFilter)
+		}
+		for patchIndex, raw := range patches {
+			patch, ok := raw.(map[string]any)
+			if !ok || patch["applyTo"] != "HTTP_FILTER" {
+				continue
+			}
+			name, found, err := unstructured.NestedString(patch, "patch", "value", "name")
+			if err != nil {
+				return fmt.Errorf("read ExternalModel HTTP_FILTER patch %d name: %w", patchIndex, err)
+			}
+			if !found || name != "envoy.filters.http.ext_proc.external-model" {
+				continue
+			}
+			unstructured.RemoveNestedField(patch, "patch", "value", "typed_config", "send_body_without_waiting_for_header_response")
+			patched++
+		}
+		if err := unstructured.SetNestedSlice(filter.Object, patches, "spec", "configPatches"); err != nil {
+			return fmt.Errorf("write ExternalModel EnvoyFilter %q configPatches: %w", wantFilter, err)
+		}
+	}
+	if !filterFound || patched == 0 {
+		return fmt.Errorf("ExternalModel EnvoyFilter %q has no post-auth HTTP_FILTER patches", wantFilter)
+	}
+	return nil
+}
+
+// extprocCredentials returns deterministic, reference-only file mappings.
+func extprocCredentials(namespace string, candidates []envelope.Candidate) ([]extprocCredential, error) {
+	seen := map[string]bool{}
+	credentials := make([]extprocCredential, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.Credential == nil {
+			continue
+		}
+		ref := candidate.Credential.SecretRef
+		if ref.Namespace != namespace {
+			return nil, fmt.Errorf("candidate %s references cross-namespace Secret %s/%s", candidate.StableID, ref.Namespace, ref.Name)
+		}
+		if candidate.Credential.Strategy != "bearer_token" && candidate.Credential.Strategy != "apikey" {
+			return nil, fmt.Errorf("candidate %s uses unsupported ExtProc credential strategy %q", candidate.StableID, candidate.Credential.Strategy)
+		}
+		if ref.Name == "" || ref.Key == "" {
+			return nil, fmt.Errorf("candidate %s has an incomplete credential reference", candidate.StableID)
+		}
+		identity := ref.Namespace + "/" + ref.Name + "/" + ref.Key + "/" + candidate.Credential.Strategy + "/" + candidate.Credential.Header
+		if seen[identity] {
+			continue
+		}
+		seen[identity] = true
+		hash := sha256.Sum256([]byte(ref.Namespace + "/" + ref.Name + "/" + ref.Key))
+		path := fmt.Sprintf("%s/%s-%s/%s", extprocCredentialDir, ref.Name, hex.EncodeToString(hash[:])[:12], ref.Key)
+		credentials = append(credentials, extprocCredential{name: ref.Name, namespace: ref.Namespace, key: ref.Key, strategy: candidate.Credential.Strategy, header: candidate.Credential.Header, file: path})
+	}
+	// Total order over the full dedup identity (namespace/name/key/strategy/
+	// header). The sort key must include every field that distinguishes a
+	// retained entry, or two providers sharing a Secret but diverging on header
+	// (e.g. Azure api-key vs. a bearer_token candidate) could render in either
+	// order, churning the config hash and restarting ExtProc for no reason.
+	sort.Slice(credentials, func(i, j int) bool {
+		a, b := credentials[i], credentials[j]
+		if a.namespace != b.namespace {
+			return a.namespace < b.namespace
+		}
+		if a.name != b.name {
+			return a.name < b.name
+		}
+		if a.key != b.key {
+			return a.key < b.key
+		}
+		if a.strategy != b.strategy {
+			return a.strategy < b.strategy
+		}
+		return a.header < b.header
+	})
+	return credentials, nil
+}
+
+func extprocPostAuthConfig(candidates []envelope.Candidate, credentials []extprocCredential, apiTranslationEnabled bool, maxBodyBytes int64) string {
+	clusterSet := make(map[string]bool, len(candidates))
+	for _, candidate := range candidates {
+		clusterSet[candidate.Cluster] = true
+	}
+	clusters := make([]string, 0, len(clusterSet))
+	for cluster := range clusterSet {
+		clusters = append(clusters, cluster)
+	}
+	sort.Strings(clusters)
+	var b strings.Builder
+	b.WriteString("server:\n  grpc_address: \"0.0.0.0:9004\"\n  health_address: \"0.0.0.0:50052\"\n")
+	b.WriteString("  metrics_address: \"0.0.0.0:9090\"\n")
+	// Same reasoning as sharedExtProcConfig: this config runs in a pod that
+	// does not mount a ServiceAccount token, so Praxis must not try to
+	// TokenReview-authenticate /metrics - it would exit before serving gRPC.
+	b.WriteString("  metrics_auth:\n    enabled: false\n")
+	// Always bound at the server (ODH 10 MiB default / tenant annotation).
+	// Translation keeps a small overhead above the request budget for
+	// model-rewrite copies. Never emit allow_unbounded_body (RHOAIENG-102139).
+	serverBody := maxBodyBytes
+	if apiTranslationEnabled {
+		serverBody = maxBodyBytes + anthropicTranslationAccumulationOverhead
+	}
+	fmt.Fprintf(&b, "  max_body_bytes: %d\n", serverBody)
+	b.WriteString("  tls:\n    mode: provided\n    cert_path: /etc/tls/private/tls.crt\n    key_path: /etc/tls/private/tls.key\n\n")
+	// headers must stay first: it strips caller credentials and internal MaaS
+	// identity headers before intelligent_route / credential_inject run, so
+	// credential_inject's injected provider credential is never clobbered by
+	// the strip and the caller's own credential never reaches the upstream.
+	b.WriteString("filter_chains:\n  - name: post-auth\n    filters:\n      - filter: headers\n        request_remove:\n")
+	for _, header := range guardedRequestHeaders {
+		fmt.Fprintf(&b, "          - %s\n", header)
+	}
+	b.WriteString("      - filter: intelligent_route\n")
+	b.WriteString("        overlay_file: /etc/praxis/routing/routing-overlay.json\n")
+	b.WriteString("        model_header: X-Gateway-Model-Name\n        provider_hop_clusters: [")
+	for i, cluster := range clusters {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "%q", cluster)
+	}
+	b.WriteString("]\n        reload: {enabled: true, debounce_ms: 500}\n")
+	// Streamed requests to every provider report usage, so token rate
+	// limits count them. The Anthropic translator maps include_usage.
+	writeStreamUsageInject(&b, maxBodyBytes)
+	if apiTranslationEnabled {
+		b.WriteString("      - filter: openai_chat_completions_to_anthropic_stream\n")
+		b.WriteString("        max_partial_event_bytes: 1048576\n        max_tool_blocks: 256\n")
+		b.WriteString("      - filter: openai_chat_completions_to_anthropic\n")
+		b.WriteString("        api_translation_enabled: true\n")
+		fmt.Fprintf(&b, "        max_request_body_bytes: %d\n", maxBodyBytes)
+		fmt.Fprintf(&b, "        max_response_body_bytes: %d\n", anthropicTranslationResponseMaxBytes)
+	}
+	if len(credentials) > 0 {
+		b.WriteString("      - filter: credential_inject\n        credentials:\n")
+		for _, credential := range credentials {
+			fmt.Fprintf(&b, "          - name: %s\n            namespace: %s\n", credential.name, credential.namespace)
+			fmt.Fprintf(&b, "            key: %s\n            strategy: %s\n", credential.key, credential.strategy)
+			// header is an apikey-only field: the credential_inject filter hard-
+			// rejects the whole config if a bearer_token entry carries one (it
+			// fixes Authorization: Bearer itself), which would take the tenant's
+			// entire ExtProc config down, not just this entry. Guard the emit so a
+			// stray header on a non-apikey entry can never reach the filter.
+			if credential.strategy == "apikey" && credential.header != "" {
+				fmt.Fprintf(&b, "            header: %s\n", credential.header)
+			}
+			fmt.Fprintf(&b, "            file: %s\n", credential.file)
+		}
+	}
+	return b.String()
+}
+
+func appendOrReplaceNamedVolume(items []any, name string, value map[string]any) []any {
+	for i, item := range items {
+		m, ok := item.(map[string]any)
+		if ok && m["name"] == name {
+			items[i] = value
+			return items
+		}
+	}
+	return append(items, value)
+}
