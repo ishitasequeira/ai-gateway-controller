@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# Controller source tree lives in the monorepo subdirectory.
+CONTROLLER_ROOT="$ROOT/ai-gateway-controller"
 STATE=${OPENSHIFT_E2E_STATE:-"$ROOT/.openshift-state"}
 # shellcheck disable=SC1091
 source "$STATE/run.env"
@@ -136,7 +138,7 @@ export OPENSHIFT_E2E_GATEWAY_TLS_SECRET
 # fixture is created.  The controller writes observedGeneration and overlay
 # attestations declared by these schemas; relying on a pre-existing CRD leaves
 # those writes silently pruned on clusters with an older schema.
-kustomize build "$ROOT/config/crd" | "${OC[@]}" apply --server-side -f - >"$OUT/controller-crds.log" 2>&1
+kustomize build "$CONTROLLER_ROOT/config/crd" | "${OC[@]}" apply --server-side -f - >"$OUT/controller-crds.log" 2>&1
 "$ROOT/test/openshift-env/render-manifests.sh" "$RENDER_DIR" \
   00-namespaces.yaml.tmpl 05-image-puller.yaml.tmpl 10-gateway.yaml.tmpl >"$OUT/render-manifests-initial.log"
 apply_rendered 00-namespaces.yaml
@@ -614,7 +616,7 @@ while :; do
 done
 
 ROLE_NAME="xmp-controller-role-$OPENSHIFT_E2E_RUN_ID"
-sed "0,/name: ai-gateway-controller-role/s//name: $ROLE_NAME/" "$ROOT/config/self/rbac/clusterrole.yaml" | sed "/^  name: $ROLE_NAME$/a\\  labels:\n    external-model-praxis.opendatahub.io/run-id: $OPENSHIFT_E2E_RUN_ID\n    app.kubernetes.io/managed-by: external-model-praxis-openshift-e2e" | "${OC[@]}" apply -f -
+sed "0,/name: ai-gateway-controller-role/s//name: $ROLE_NAME/" "$CONTROLLER_ROOT/config/self/rbac/clusterrole.yaml" | sed "/^  name: $ROLE_NAME$/a\\  labels:\n    external-model-praxis.opendatahub.io/run-id: $OPENSHIFT_E2E_RUN_ID\n    app.kubernetes.io/managed-by: external-model-praxis-openshift-e2e" | "${OC[@]}" apply -f -
 export ROLE_NAME CONTROLLER_IMAGE EXTPROC_IMAGE OPENSHIFT_E2E_GATEWAY_NAME OPENSHIFT_E2E_GATEWAY_NAMESPACE
 "$ROOT/test/openshift-env/render-manifests.sh" "$RENDER_DIR" 20-controller.yaml.tmpl >"$OUT/render-manifests-controller.log"
 apply_rendered 20-controller.yaml

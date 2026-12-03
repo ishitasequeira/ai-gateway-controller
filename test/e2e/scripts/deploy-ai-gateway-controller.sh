@@ -24,6 +24,8 @@ _find_project_root() {
 }
 
 PROJECT_ROOT="$(_find_project_root)"
+# The controller source tree (config/, cmd/, ...) lives in the monorepo subdirectory.
+CONTROLLER_ROOT="${PROJECT_ROOT}/ai-gateway-controller"
 AI_GATEWAY_CONTROLLER_IMAGE="${AI_GATEWAY_CONTROLLER_IMAGE:-}"
 AI_GATEWAY_CONTROLLER_NAMESPACE="${AI_GATEWAY_CONTROLLER_NAMESPACE:-opendatahub}"
 GATEWAY_NAMESPACE="${GATEWAY_NAMESPACE:-openshift-ingress}"
@@ -36,7 +38,7 @@ MAAS_TENANT_CONFIG_NAME="${MAAS_TENANT_CONFIG_NAME:-default-tenant}"
 MAAS_SUBSCRIPTION_NAMESPACE="${MAAS_SUBSCRIPTION_NAMESPACE:-models-as-a-service}"
 
 _default_praxis_image() {
-  local params="${PROJECT_ROOT}/config/self/default/params.env"
+  local params="${CONTROLLER_ROOT}/config/self/default/params.env"
   if [[ -f "${params}" ]]; then
     grep -E '^praxis-extproc-image=' "${params}" | cut -d= -f2- || true
   fi
@@ -84,7 +86,7 @@ _apply_ai_gateway_controller() {
   local work_dir params rendered
   work_dir="$(mktemp -d -t aigc-kustomize.XXXXXXXXXX)"
 
-  cp -a "${PROJECT_ROOT}/config/self" "${work_dir}/self"
+  cp -a "${CONTROLLER_ROOT}/config/self" "${work_dir}/self"
   # BSD sed (macOS) requires a backup suffix for -i; write a new file instead.
   params="${work_dir}/self/default/params.env"
   rendered="$(mktemp)"

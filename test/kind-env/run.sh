@@ -2,6 +2,8 @@
 set -Eeuo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# Controller source tree (config/, cmd/, pkg/, ...) lives in the monorepo subdirectory.
+CONTROLLER_ROOT="$ROOT/ai-gateway-controller"
 source "$ROOT/test/kind-env/lib/image_refs.sh"
 source "$ROOT/test/kind-env/lib/maas_api_image_identity.sh"
 source "$ROOT/test/kind-env/lib/registry_image_identity.sh"
@@ -451,12 +453,12 @@ extproc_image_mode_is_valid "$EXTPROC_IMAGE_MODE" "$EXTPROC_IMAGE" \
   "$EXPECTED_EXTPROC_SOURCE_SHA" "$EXPECTED_EXTPROC_PLATFORM" "$PRAXIS_AI_REPO" \
   || fail "invalid ExtProc image mode or identity inputs; published mode requires an immutable digest, full source SHA, supported platform, and no local Praxis AI override"
 
-if rg -q 'For\(.*ExternalModel|ExternalModel.*Reconciler|SetupWithManager' "$ROOT/cmd" "$ROOT/pkg" 2>/dev/null; then
+if rg -q 'For\(.*ExternalModel|ExternalModel.*Reconciler|SetupWithManager' "$CONTROLLER_ROOT/cmd" "$CONTROLLER_ROOT/pkg" 2>/dev/null; then
   echo "reconciler_source=present"
 else
   fail "real ExternalModel/ExternalProvider reconciler is absent from this checkout"
 fi
-if find "$ROOT/config" -type f -name '*.yaml' -print0 | xargs -0 rg -q 'kind: CustomResourceDefinition' 2>/dev/null; then
+if find "$CONTROLLER_ROOT/config" -type f -name '*.yaml' -print0 | xargs -0 rg -q 'kind: CustomResourceDefinition' 2>/dev/null; then
   echo "crd_manifests=present"
 else
   fail "ExternalModel/ExternalProvider CRD manifests are absent from this checkout"
@@ -468,7 +470,7 @@ dirty_hash "$ROOT" >"$EVIDENCE/controller.diff.sha256"
 git -C "$ROOT" status --short >"$EVIDENCE/controller.status"
 
 for pair in \
-  "controller|$ROOT|${AI_CONTROLLER_IMAGE:-ai-gateway-controller:external-model-two-plane}|Dockerfile" \
+  "controller|$CONTROLLER_ROOT|${AI_CONTROLLER_IMAGE:-ai-gateway-controller:external-model-two-plane}|Dockerfile" \
   "katan|$LLM_KATAN_REPO|$KATAN_EFFECTIVE_IMAGE|Containerfile" \
   "extproc|$PRAXIS_EXTPROC_REPO|$EXTPROC_IMAGE|Containerfile" \
   "maas-api|$MAAS_CONTROLLER_REPO/maas-api|${MAAS_API_IMAGE:-maas-api:external-model-two-plane}|Dockerfile" \
@@ -840,14 +842,14 @@ EOF
     # The focused provider-selection fixture does not use AIGuardrail. Some
     # Kind API server builds reject its isDuration CEL helper, so omit only
     # that unrelated CRD when the caller explicitly opts in.
-    kustomize build "$ROOT/config/crd" \
+    kustomize build "$CONTROLLER_ROOT/config/crd" \
       | yq eval 'select(.metadata.name != "aiguardrails.aigateway.opendatahub.io")' - \
       >"$EVIDENCE/aigc-kind-crds.yaml"
     printf '%s\n' 'aiguardrails.aigateway.opendatahub.io: omitted by explicit Kind compatibility override; not used by this fixture' \
       >"$EVIDENCE/kind-crd-exclusions.txt"
     "${KCTL[@]}" apply --server-side -f "$EVIDENCE/aigc-kind-crds.yaml"
   else
-  kustomize build "$ROOT/config/crd" | "${KCTL[@]}" apply --server-side -f -
+  kustomize build "$CONTROLLER_ROOT/config/crd" | "${KCTL[@]}" apply --server-side -f -
   fi
   # OpenShift service-ca creates this secure metrics certificate. Kind does
   # not run that controller, so provide a run-owned TLS certificate in memory
@@ -890,7 +892,7 @@ PY
       >"$EVIDENCE/ai-gateway-controller-metrics-cert-purpose.txt"
   fi
 
-  kustomize build "$ROOT/config/self/default" >"$EVIDENCE/ai-gateway-controller-self-rendered.yaml"
+  kustomize build "$CONTROLLER_ROOT/config/self/default" >"$EVIDENCE/ai-gateway-controller-self-rendered.yaml"
   if "${KCTL[@]}" get crd servicemonitors.monitoring.coreos.com >/dev/null 2>&1; then
     cp "$EVIDENCE/ai-gateway-controller-self-rendered.yaml" "$EVIDENCE/ai-gateway-controller-self-kind.yaml"
   else
