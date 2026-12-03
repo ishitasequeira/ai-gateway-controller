@@ -4,7 +4,15 @@
 # Fetched from models-as-a-service at runtime (test/maas-e2e/ checkout).
 # Uses Envoy/Istio terms (INSERT_BEFORE, otel_als_cluster / ALS) that typos flags.
 # Upstream CRDs vendored byte-for-byte for envtest (ANDed, IST in their docs).
-extend-exclude = ["config/manifests/**", "deployment/**", "test/envtest/testdata/crds/**"]
+# go.mod / go.sum carry pseudo-version hex hashes that split into false positives
+# (e.g. "ba" inside ca04ba58ecab).
+extend-exclude = [
+    "ai-gateway-controller/config/manifests/**",
+    "ai-gateway-controller/deployment/**",
+    "test/envtest/testdata/crds/**",
+    "**/go.mod",
+    "**/go.sum",
+]
 
 [default]
 # "Noy" is a contributor name in the ADR stakeholder table, not a typo for "Not".

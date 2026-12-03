@@ -88,6 +88,9 @@ jobs:
         with:
           go-version-file: ai-gateway-controller/go.mod
           cache: true
+          cache-dependency-path: |
+            ai-gateway-controller/go.sum
+            test/go.sum
 
       - name: Verify vendored CRDs match their pins
         working-directory: test/envtest/testdata/crds

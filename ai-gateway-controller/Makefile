@@ -78,7 +78,7 @@ test-envtest: $(SETUP_ENVTEST) ##	run controller scenarios against a local API s
 	if [ -z "$$assets" ]; then \
 		assets="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN)/envtest -p path)"; \
 	fi; \
-	cd $(PROJECT_DIR)/.. && KUBEBUILDER_ASSETS="$$assets" go test -tags envtest $(ENVTEST_FLAGS) ./test/envtest/...
+	cd $(PROJECT_DIR)/../test && KUBEBUILDER_ASSETS="$$assets" go test -tags envtest $(ENVTEST_FLAGS) ./envtest/...
 
 .PHONY: tidy
 tidy: ##	go mod tidy
