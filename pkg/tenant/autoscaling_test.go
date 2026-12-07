@@ -227,3 +227,70 @@ func TestConfigureIPPScalingTenantSuffixedNames(t *testing.T) {
 		t.Fatalf("scaleTargetRef.name = %q", target)
 	}
 }
+
+func TestConfigureIPPScalingDefaultsBothHPAsToTwoReplicas(t *testing.T) {
+	// Neither workload sets spec.*.replicas. Both praxis ext_proc filters run
+	// FailClose, so the HPA floor must be 2 for each: a single replica leaving
+	// rotation would reject every request until the pod restarts.
+	resources := []unstructured.Unstructured{
+		{
+			Object: map[string]any{
+				"apiVersion": "apps/v1",
+				"kind":       "Deployment",
+				"metadata":   map[string]any{"name": "payload-processing", "namespace": "openshift-ingress"},
+				"spec":       map[string]any{"replicas": int64(2)},
+			},
+		},
+		{
+			Object: map[string]any{
+				"apiVersion": "apps/v1",
+				"kind":       "Deployment",
+				"metadata":   map[string]any{"name": "payload-pre-processing", "namespace": "openshift-ingress"},
+				"spec":       map[string]any{"replicas": int64(2)},
+			},
+		},
+	}
+	scaling := ippScaling{
+		processing:    ippWorkloadScaling{autoscaling: true, maxReplicas: 10, targetCPU: 70, targetMemory: 80},
+		preProcessing: ippWorkloadScaling{autoscaling: true, maxReplicas: 10, targetCPU: 70, targetMemory: 80},
+	}
+	if err := configureIPPScaling(logr.Discard(), &resources, "", "openshift-ingress", scaling); err != nil {
+		t.Fatalf("configureIPPScaling: %v", err)
+	}
+	if len(resources) != 4 {
+		t.Fatalf("resources len = %d, want 4", len(resources))
+	}
+	for _, hpa := range resources[2:] {
+		minR, _, _ := unstructured.NestedInt64(hpa.Object, "spec", "minReplicas")
+		if minR != 2 {
+			t.Fatalf("%s minReplicas = %d, want 2", hpa.GetName(), minR)
+		}
+	}
+}
+
+func TestConfigureIPPScalingClampsMaxReplicasToFloor(t *testing.T) {
+	// maxReplicas below the default floor must be raised, or the HPA is
+	// rejected (minReplicas > maxReplicas).
+	resources := []unstructured.Unstructured{
+		{
+			Object: map[string]any{
+				"apiVersion": "apps/v1",
+				"kind":       "Deployment",
+				"metadata":   map[string]any{"name": "payload-processing", "namespace": "openshift-ingress"},
+				"spec":       map[string]any{},
+			},
+		},
+	}
+	scaling := ippScaling{
+		processing: ippWorkloadScaling{autoscaling: true, maxReplicas: 1, targetCPU: 70, targetMemory: 80},
+	}
+	if err := configureIPPScaling(logr.Discard(), &resources, "", "openshift-ingress", scaling); err != nil {
+		t.Fatalf("configureIPPScaling: %v", err)
+	}
+	hpa := resources[1]
+	minR, _, _ := unstructured.NestedInt64(hpa.Object, "spec", "minReplicas")
+	maxR, _, _ := unstructured.NestedInt64(hpa.Object, "spec", "maxReplicas")
+	if minR != 2 || maxR != 2 {
+		t.Fatalf("min/max = %d/%d, want 2/2", minR, maxR)
+	}
+}
