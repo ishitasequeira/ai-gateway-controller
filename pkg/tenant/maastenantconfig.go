@@ -66,8 +66,20 @@ type AdmissionConfig struct {
 	RedisURLFile string
 	UsernameFile string
 	PasswordFile string
-	// CredentialSecretName is per tenant; the URL secret is shared.
-	CredentialSecretName string
+}
+
+// DefaultAdmissionConfig is the fail-closed admission configuration. It is
+// also the configuration applied when a per-tenant override is malformed, so a
+// typo never leaves an earlier fail-open chain running.
+func DefaultAdmissionConfig(tenant string) *AdmissionConfig {
+	return &AdmissionConfig{
+		Tenant:       tenant,
+		FailOpen:     false,
+		TimeoutMS:    DefaultMeteringTimeoutMS,
+		RedisURLFile: MeteringCredentialDir + "/" + MeteringRedisURLFile,
+		UsernameFile: MeteringCredentialDir + "/" + MeteringRedisUsernameFile,
+		PasswordFile: MeteringCredentialDir + "/" + MeteringRedisPasswordFile,
+	}
 }
 
 // AdmissionConfigFor builds the admission configuration for a tenant.
@@ -75,21 +87,6 @@ type AdmissionConfig struct {
 // per-tenant annotations only override the failure policy and timeout.
 // Malformed overrides fail closed (an error rather than a silent default) so a
 // typo cannot silently flip the tenant to fail-open.
-// DefaultAdmissionConfig is the fail-closed admission configuration. It is
-// also the configuration applied when a per-tenant override is malformed, so a
-// typo never leaves an earlier fail-open chain running.
-func DefaultAdmissionConfig(tenant string) *AdmissionConfig {
-	return &AdmissionConfig{
-		Tenant:               tenant,
-		FailOpen:             false,
-		TimeoutMS:            DefaultMeteringTimeoutMS,
-		RedisURLFile:         MeteringCredentialDir + "/" + MeteringRedisURLFile,
-		UsernameFile:         MeteringCredentialDir + "/" + MeteringRedisUsernameFile,
-		PasswordFile:         MeteringCredentialDir + "/" + MeteringRedisPasswordFile,
-		CredentialSecretName: MeteringRedisCredentialSecretPrefix + tenant,
-	}
-}
-
 func AdmissionConfigFor(mtc *unstructured.Unstructured, tenant string) (*AdmissionConfig, error) {
 	if tenant == "" {
 		return nil, errors.New("metering tenancy requires a non-empty tenant identifier")

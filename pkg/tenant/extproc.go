@@ -96,9 +96,11 @@ func configureSharedExtProc(resources []unstructured.Unstructured, tenantID, gat
 	return nil
 }
 
-// configureSharedAdmissionCredential projects the tenant's read-only Redis
-// credential into the shared Praxis Deployment and mounts it where the
-// admission filter reads it. The controller never reads the secret value.
+// configureSharedAdmissionCredential projects the shared read-only Redis
+// secret into the tenant's shared Praxis Deployment and mounts it where the
+// admission filter reads it. The secret is the same for every tenant: Redis
+// tenancy is soft, so the tenant ID lives in the keys the filter reads, not in
+// a per-tenant credential. The controller never reads the secret value.
 func configureSharedAdmissionCredential(resources []unstructured.Unstructured, tenantID, gatewayNamespace string, admission *AdmissionConfig) error {
 	if admission == nil {
 		return nil
@@ -121,26 +123,14 @@ func configureSharedAdmissionCredential(resources []unstructured.Unstructured, t
 	if err != nil {
 		return fmt.Errorf("read shared ExtProc volumes: %w", err)
 	}
-	volumes = appendOrReplaceNamedVolume(volumes, "metering-redis-url", map[string]any{
-		"name": "metering-redis-url",
+	volumes = appendOrReplaceNamedVolume(volumes, meteringSecretVolumeName, map[string]any{
+		"name": meteringSecretVolumeName,
 		"projected": map[string]any{"sources": []any{map[string]any{
 			"secret": map[string]any{
-				"name":     MeteringRedisURLSecretName,
-				"optional": true,
-				"items": []any{map[string]any{
-					"key":  MeteringRedisURLFile,
-					"path": MeteringRedisURLFile,
-				}},
-			},
-		}}},
-	})
-	volumes = appendOrReplaceNamedVolume(volumes, "metering-credentials", map[string]any{
-		"name": "metering-credentials",
-		"projected": map[string]any{"sources": []any{map[string]any{
-			"secret": map[string]any{
-				"name":     admission.CredentialSecretName,
+				"name":     MeteringRedisReadSecretName,
 				"optional": true,
 				"items": []any{
+					map[string]any{"key": MeteringRedisURLFile, "path": MeteringRedisURLFile},
 					map[string]any{"key": MeteringRedisUsernameFile, "path": MeteringRedisUsernameFile},
 					map[string]any{"key": MeteringRedisPasswordFile, "path": MeteringRedisPasswordFile},
 				},
@@ -166,11 +156,8 @@ func configureSharedAdmissionCredential(resources []unstructured.Unstructured, t
 	if err != nil {
 		return fmt.Errorf("read shared ExtProc volume mounts: %w", err)
 	}
-	mounts = appendOrReplaceNamedVolume(mounts, "metering-redis-url", map[string]any{
-		"name": "metering-redis-url", "mountPath": MeteringCredentialDir, "readOnly": true,
-	})
-	mounts = appendOrReplaceNamedVolume(mounts, "metering-credentials", map[string]any{
-		"name": "metering-credentials", "mountPath": MeteringCredentialDir, "readOnly": true,
+	mounts = appendOrReplaceNamedVolume(mounts, meteringSecretVolumeName, map[string]any{
+		"name": meteringSecretVolumeName, "mountPath": MeteringCredentialDir, "readOnly": true,
 	})
 	if err := unstructured.SetNestedSlice(container, mounts, "volumeMounts"); err != nil {
 		return fmt.Errorf("write shared ExtProc volume mounts: %w", err)

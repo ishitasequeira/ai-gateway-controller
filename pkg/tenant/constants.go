@@ -99,17 +99,16 @@ const (
 	// MeteringRedisURLFile is the mounted file name the admission filter reads.
 	MeteringRedisURLFile = "redis-url"
 
-	// MeteringRedisURLSecretName is the single shared secret holding the Redis
-	// endpoint URL. The endpoint is the same for every tenant.
-	MeteringRedisURLSecretName = "metering-redis-url" //nolint:gosec // secret name, not a credential value
+	// MeteringRedisReadSecretName is the single shared read-only secret used by
+	// every proxy. It holds the endpoint URL and the shared read credential;
+	// tenancy is soft, so there is no per-tenant Redis user.
+	MeteringRedisReadSecretName = "metering-redis-read" //nolint:gosec // secret name, not a credential value
 
-	// MeteringRedisCredentialSecretPrefix names the per-tenant read-only
-	// credential secret. The secret holds the ACL username and password; the
-	// URL itself is shared.
-	MeteringRedisCredentialSecretPrefix = "metering-redis-credential-" //nolint:gosec // secret name prefix, not a credential value
+	// meteringSecretVolumeName is the Pod volume carrying the shared secret.
+	meteringSecretVolumeName = "metering-credentials"
 
 	// MeteringRedisUsernameFile and MeteringRedisPasswordFile are the mounted
-	// file names for the per-tenant credential.
+	// file names for the shared read credential.
 	MeteringRedisUsernameFile = "redis-username"
 	MeteringRedisPasswordFile = "redis-password"
 
