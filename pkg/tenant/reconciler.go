@@ -733,7 +733,7 @@ func (r *Reconciler) reconcilePraxis(ctx context.Context, log logr.Logger, mtc *
 	// Gateway-namespace Deployment: after the split, the tenant-local
 	// ExternalModel copy must not reference a Secret that exists only in the
 	// Gateway namespace (its Pods would never start).
-	if err := configureSharedAdmissionCredential(resources, tenantID, gatewayNamespace, admission); err != nil {
+	if err := configureSharedAdmissionCredential(resources, namingID, gatewayNamespace, admission); err != nil {
 		return ctrl.Result{}, fmt.Errorf("configure metering credential: %w", err)
 	}
 	extProcMaxRequests := resolveExtProcMaxRequests(mtc, log)
