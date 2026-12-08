@@ -99,10 +99,19 @@ const (
 	// MeteringRedisURLFile is the mounted file name the admission filter reads.
 	MeteringRedisURLFile = "redis-url"
 
-	// MeteringRedisCredentialSecretName is the single shared secret holding the
-	// Redis URL used by every tenant's admission read. The endpoint is not
-	// per-tenant; tenant isolation rests on the identity carried in the read.
-	MeteringRedisCredentialSecretName = "metering-redis-credential" //nolint:gosec // secret name, not a credential value
+	// MeteringRedisURLSecretName is the single shared secret holding the Redis
+	// endpoint URL. The endpoint is the same for every tenant.
+	MeteringRedisURLSecretName = "metering-redis-url" //nolint:gosec // secret name, not a credential value
+
+	// MeteringRedisCredentialSecretPrefix names the per-tenant read-only
+	// credential secret. The secret holds the ACL username and password; the
+	// URL itself is shared.
+	MeteringRedisCredentialSecretPrefix = "metering-redis-credential-" //nolint:gosec // secret name prefix, not a credential value
+
+	// MeteringRedisUsernameFile and MeteringRedisPasswordFile are the mounted
+	// file names for the per-tenant credential.
+	MeteringRedisUsernameFile = "redis-username"
+	MeteringRedisPasswordFile = "redis-password"
 
 	// AnnotationPayloadProcessingStatus coordinates the payload-processing
 	// backend swap handshake with maas-controller. It lives only on

@@ -24,8 +24,14 @@ func TestAdmissionConfigForDefaults(t *testing.T) {
 	if cfg.RedisURLFile != MeteringCredentialDir+"/"+MeteringRedisURLFile {
 		t.Fatalf("unexpected redis url file: %q", cfg.RedisURLFile)
 	}
-	if cfg.SecretName != MeteringRedisCredentialSecretName {
-		t.Fatalf("unexpected secret name: %q", cfg.SecretName)
+	if cfg.UsernameFile != MeteringCredentialDir+"/"+MeteringRedisUsernameFile {
+		t.Fatalf("unexpected username file: %q", cfg.UsernameFile)
+	}
+	if cfg.PasswordFile != MeteringCredentialDir+"/"+MeteringRedisPasswordFile {
+		t.Fatalf("unexpected password file: %q", cfg.PasswordFile)
+	}
+	if cfg.CredentialSecretName != MeteringRedisCredentialSecretPrefix+"ai-tenant-acme" {
+		t.Fatalf("unexpected credential secret name: %q", cfg.CredentialSecretName)
 	}
 }
 
@@ -62,11 +68,15 @@ func TestSharedExtProcConfigRendersAdmission(t *testing.T) {
 		FailOpen:     false,
 		TimeoutMS:    50,
 		RedisURLFile: MeteringCredentialDir + "/" + MeteringRedisURLFile,
+		UsernameFile: MeteringCredentialDir + "/" + MeteringRedisUsernameFile,
+		PasswordFile: MeteringCredentialDir + "/" + MeteringRedisPasswordFile,
 	}
 	rendered := sharedExtProcConfig(false, DefaultExtProcMaxBodyBytes, cfg)
 	for _, want := range []string{
 		"- filter: admission",
 		"redis_url_file: " + cfg.RedisURLFile,
+		"redis_username_file: " + cfg.UsernameFile,
+		"redis_password_file: " + cfg.PasswordFile,
 		"tenant: ai-tenant-acme",
 		"fail_open: false",
 		"timeout_ms: 50",
@@ -92,24 +102,29 @@ func TestConfigureSharedAdmissionCredential(t *testing.T) {
 			}},
 		}},
 	}
-	cfg := &AdmissionConfig{Tenant: "ai-tenant-acme", SecretName: MeteringRedisCredentialSecretName}
+	cfg := &AdmissionConfig{Tenant: "ai-tenant-acme", CredentialSecretName: MeteringRedisCredentialSecretPrefix + "ai-tenant-acme"}
 	if err := configureSharedAdmissionCredential(resources, tenantID, gatewayNamespace, cfg); err != nil {
 		t.Fatal(err)
 	}
 
 	volumes, _, err := unstructured.NestedSlice(resources[0].Object, "spec", "template", "spec", "volumes")
-	if err != nil || len(volumes) != 1 {
-		t.Fatalf("expected one volume, got %v (err=%v)", volumes, err)
+	if err != nil || len(volumes) != 2 {
+		t.Fatalf("expected two volumes, got %v (err=%v)", volumes, err)
 	}
-	volume, _ := volumes[0].(map[string]any)
-	if volume["name"] != "metering-credentials" {
-		t.Fatalf("unexpected volume: %#v", volume)
+	secrets := map[string]string{}
+	for _, v := range volumes {
+		volume, _ := v.(map[string]any)
+		projected, _ := volume["projected"].(map[string]any)
+		sources, _ := projected["sources"].([]any)
+		secret, _ := sources[0].(map[string]any)["secret"].(map[string]any)
+		name, _ := volume["name"].(string)
+		secrets[name], _ = secret["name"].(string)
 	}
-	projected, _ := volume["projected"].(map[string]any)
-	sources, _ := projected["sources"].([]any)
-	secret, _ := sources[0].(map[string]any)["secret"].(map[string]any)
-	if secret["name"] != cfg.SecretName {
-		t.Fatalf("unexpected secret name: %#v", secret)
+	if secrets["metering-redis-url"] != MeteringRedisURLSecretName {
+		t.Fatalf("unexpected URL secret: %#v", secrets)
+	}
+	if secrets["metering-credentials"] != cfg.CredentialSecretName {
+		t.Fatalf("unexpected credential secret: %#v", secrets)
 	}
 
 	containers, _, err := unstructured.NestedSlice(resources[0].Object, "spec", "template", "spec", "containers")
@@ -118,8 +133,13 @@ func TestConfigureSharedAdmissionCredential(t *testing.T) {
 	}
 	container, _ := containers[0].(map[string]any)
 	mounts, _ := container["volumeMounts"].([]any)
-	mount, _ := mounts[0].(map[string]any)
-	if mount["mountPath"] != MeteringCredentialDir || mount["readOnly"] != true {
-		t.Fatalf("unexpected mount: %#v", mount)
+	if len(mounts) != 2 {
+		t.Fatalf("expected two mounts, got %#v", mounts)
+	}
+	for _, m := range mounts {
+		mount, _ := m.(map[string]any)
+		if mount["mountPath"] != MeteringCredentialDir || mount["readOnly"] != true {
+			t.Fatalf("unexpected mount: %#v", mount)
+		}
 	}
 }

@@ -64,7 +64,10 @@ type AdmissionConfig struct {
 	FailOpen     bool
 	TimeoutMS    int
 	RedisURLFile string
-	SecretName   string
+	UsernameFile string
+	PasswordFile string
+	// CredentialSecretName is per tenant; the URL secret is shared.
+	CredentialSecretName string
 }
 
 // AdmissionConfigFor builds the admission configuration for a tenant.
@@ -77,11 +80,13 @@ func AdmissionConfigFor(mtc *unstructured.Unstructured, tenant string) (*Admissi
 		return nil, errors.New("metering tenancy requires a non-empty tenant identifier")
 	}
 	cfg := &AdmissionConfig{
-		Tenant:       tenant,
-		FailOpen:     false,
-		TimeoutMS:    DefaultMeteringTimeoutMS,
-		RedisURLFile: MeteringCredentialDir + "/" + MeteringRedisURLFile,
-		SecretName:   MeteringRedisCredentialSecretName,
+		Tenant:               tenant,
+		FailOpen:             false,
+		TimeoutMS:            DefaultMeteringTimeoutMS,
+		RedisURLFile:         MeteringCredentialDir + "/" + MeteringRedisURLFile,
+		UsernameFile:         MeteringCredentialDir + "/" + MeteringRedisUsernameFile,
+		PasswordFile:         MeteringCredentialDir + "/" + MeteringRedisPasswordFile,
+		CredentialSecretName: MeteringRedisCredentialSecretPrefix + tenant,
 	}
 	annotations := mtc.GetAnnotations()
 	if raw, ok := annotations[AnnotationMeteringFailOpen]; ok {

@@ -121,16 +121,29 @@ func configureSharedAdmissionCredential(resources []unstructured.Unstructured, t
 	if err != nil {
 		return fmt.Errorf("read shared ExtProc volumes: %w", err)
 	}
-	volumes = appendOrReplaceNamedVolume(volumes, "metering-credentials", map[string]any{
-		"name": "metering-credentials",
+	volumes = appendOrReplaceNamedVolume(volumes, "metering-redis-url", map[string]any{
+		"name": "metering-redis-url",
 		"projected": map[string]any{"sources": []any{map[string]any{
 			"secret": map[string]any{
-				"name":     admission.SecretName,
+				"name":     MeteringRedisURLSecretName,
 				"optional": true,
 				"items": []any{map[string]any{
 					"key":  MeteringRedisURLFile,
 					"path": MeteringRedisURLFile,
 				}},
+			},
+		}}},
+	})
+	volumes = appendOrReplaceNamedVolume(volumes, "metering-credentials", map[string]any{
+		"name": "metering-credentials",
+		"projected": map[string]any{"sources": []any{map[string]any{
+			"secret": map[string]any{
+				"name":     admission.CredentialSecretName,
+				"optional": true,
+				"items": []any{
+					map[string]any{"key": MeteringRedisUsernameFile, "path": MeteringRedisUsernameFile},
+					map[string]any{"key": MeteringRedisPasswordFile, "path": MeteringRedisPasswordFile},
+				},
 			},
 		}}},
 	})
@@ -153,6 +166,9 @@ func configureSharedAdmissionCredential(resources []unstructured.Unstructured, t
 	if err != nil {
 		return fmt.Errorf("read shared ExtProc volume mounts: %w", err)
 	}
+	mounts = appendOrReplaceNamedVolume(mounts, "metering-redis-url", map[string]any{
+		"name": "metering-redis-url", "mountPath": MeteringCredentialDir, "readOnly": true,
+	})
 	mounts = appendOrReplaceNamedVolume(mounts, "metering-credentials", map[string]any{
 		"name": "metering-credentials", "mountPath": MeteringCredentialDir, "readOnly": true,
 	})
@@ -302,6 +318,8 @@ func sharedExtProcConfig(apiTranslation bool, maxBodyBytes int64, admission *Adm
 	if admission != nil {
 		b.WriteString("      - filter: admission\n")
 		fmt.Fprintf(&b, "        redis_url_file: %s\n", admission.RedisURLFile)
+		fmt.Fprintf(&b, "        redis_username_file: %s\n", admission.UsernameFile)
+		fmt.Fprintf(&b, "        redis_password_file: %s\n", admission.PasswordFile)
 		fmt.Fprintf(&b, "        tenant: %s\n", admission.Tenant)
 		fmt.Fprintf(&b, "        fail_open: %t\n", admission.FailOpen)
 		fmt.Fprintf(&b, "        timeout_ms: %d\n", admission.TimeoutMS)
