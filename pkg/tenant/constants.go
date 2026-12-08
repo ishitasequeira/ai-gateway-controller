@@ -105,7 +105,10 @@ const (
 	MeteringRedisReadSecretName = "metering-redis-read" //nolint:gosec // secret name, not a credential value
 
 	// meteringSecretVolumeName is the Pod volume carrying the shared secret.
-	meteringSecretVolumeName = "metering-credentials"
+	meteringSecretVolumeName = "metering-credentials" //nolint:gosec // volume name, not a credential value
+
+	// meteringRedisPort is the Redis port the admission reads need egress to.
+	meteringRedisPort int64 = 6379
 
 	// MeteringRedisUsernameFile and MeteringRedisPasswordFile are the mounted
 	// file names for the shared read credential.

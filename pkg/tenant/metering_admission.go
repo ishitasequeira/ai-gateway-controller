@@ -7,6 +7,65 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+// configureMeteringRuntime projects the shared read-only Redis credential and
+// opens the egress the admission reads need. Both apply to the shared
+// Gateway-namespace ExtProc only: the tenant-local ExternalModel copy reads no
+// admission flags and must not reference a Gateway-namespace Secret.
+func configureMeteringRuntime(
+	resources []unstructured.Unstructured,
+	admission *AdmissionConfig,
+	namingID, gatewayNamespace string,
+) error {
+	if err := configureSharedAdmissionCredential(resources, namingID, gatewayNamespace, admission); err != nil {
+		return fmt.Errorf("configure metering credential: %w", err)
+	}
+	if err := ensureMeteringEgress(resources, namingID, gatewayNamespace); err != nil {
+		return fmt.Errorf("allow Redis egress for admission: %w", err)
+	}
+	return nil
+}
+
+// ensureMeteringEgress opens TCP 6379 from the Praxis pods to the shared Redis
+// instance. The vendored NetworkPolicy allows DNS and the API server only, so
+// without this rule every admission read fails and, in the default fail-closed
+// mode, denies all traffic. The endpoint comes from the operator-provided
+// shared URL secret and may live outside the cluster, so the rule is
+// port-scoped: no namespace or pod selector describes it. A missing policy is
+// left alone: SkipNetworkPolicy removes it before this runs.
+func ensureMeteringEgress(resources []unstructured.Unstructured, namingID, gatewayNamespace string) error {
+	policy := findResource(resources, "NetworkPolicy", PayloadProcessingNetworkPolicyName(namingID), gatewayNamespace)
+	if policy == nil {
+		return nil
+	}
+	egress, _, err := unstructured.NestedSlice(policy.Object, "spec", "egress")
+	if err != nil {
+		return fmt.Errorf("read payload-processing NetworkPolicy egress: %w", err)
+	}
+	for _, rule := range egress {
+		entry, ok := rule.(map[string]any)
+		if !ok {
+			continue
+		}
+		ports, _ := entry["ports"].([]any)
+		for _, rawPort := range ports {
+			port, ok := rawPort.(map[string]any)
+			if !ok {
+				continue
+			}
+			if port["protocol"] == "TCP" && port["port"] == meteringRedisPort {
+				return nil // already open: keep the render idempotent
+			}
+		}
+	}
+	egress = append(egress, map[string]any{
+		"ports": []any{map[string]any{"protocol": "TCP", "port": meteringRedisPort}},
+	})
+	if err := unstructured.SetNestedSlice(policy.Object, egress, "spec", "egress"); err != nil {
+		return fmt.Errorf("write payload-processing NetworkPolicy egress: %w", err)
+	}
+	return nil
+}
+
 // resolveMeteringAdmission resolves the tenant's admission configuration.
 // Metering applies to every tenant; the ADR requires no per-tenant
 // installation step.

@@ -223,7 +223,8 @@ func TestConfigureSharedAdmissionCredential(t *testing.T) {
 	items, _ := secret["items"].([]any)
 	for _, item := range items {
 		entry, _ := item.(map[string]any)
-		keys[entry["key"].(string)] = true
+		key, _ := entry["key"].(string)
+		keys[key] = true
 	}
 	for _, want := range []string{MeteringRedisURLFile, MeteringRedisUsernameFile, MeteringRedisPasswordFile} {
 		if !keys[want] {
@@ -245,5 +246,59 @@ func TestConfigureSharedAdmissionCredential(t *testing.T) {
 		if mount["mountPath"] != MeteringCredentialDir || mount["readOnly"] != true {
 			t.Fatalf("unexpected mount: %#v", mount)
 		}
+	}
+}
+
+func meteringNetworkPolicy(namingID, gatewayNamespace string, egress []any) unstructured.Unstructured {
+	return unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "networking.k8s.io/v1",
+		"kind":       "NetworkPolicy",
+		"metadata": map[string]any{
+			"name":      PayloadProcessingNetworkPolicyName(namingID),
+			"namespace": gatewayNamespace,
+		},
+		"spec": map[string]any{"egress": egress},
+	}}
+}
+
+// Admission reads Redis, but the vendored policy only allows DNS and the API
+// server: without this rule fail-closed admission denies everything once the
+// policy is enforced.
+func TestEnsureMeteringEgressOpensRedisPort(t *testing.T) {
+	resources := []unstructured.Unstructured{
+		meteringNetworkPolicy("redteam", "openshift-ingress", []any{
+			map[string]any{"ports": []any{map[string]any{"protocol": "TCP", "port": int64(6443)}}},
+		}),
+	}
+	if err := ensureMeteringEgress(resources, "redteam", "openshift-ingress"); err != nil {
+		t.Fatal(err)
+	}
+	egress, _, err := unstructured.NestedSlice(resources[0].Object, "spec", "egress")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(egress) != 2 {
+		t.Fatalf("expected the Redis rule to be appended, got %#v", egress)
+	}
+	last, _ := egress[1].(map[string]any)
+	ports, _ := last["ports"].([]any)
+	port, _ := ports[0].(map[string]any)
+	if port["port"] != meteringRedisPort {
+		t.Fatalf("expected port %d, got %#v", meteringRedisPort, port)
+	}
+
+	// Idempotent: a second pass must not append a duplicate rule.
+	if err := ensureMeteringEgress(resources, "redteam", "openshift-ingress"); err != nil {
+		t.Fatal(err)
+	}
+	egress, _, _ = unstructured.NestedSlice(resources[0].Object, "spec", "egress")
+	if len(egress) != 2 {
+		t.Fatalf("second pass appended a duplicate: %#v", egress)
+	}
+}
+
+func TestEnsureMeteringEgressIgnoresMissingPolicy(t *testing.T) {
+	if err := ensureMeteringEgress(nil, "redteam", "openshift-ingress"); err != nil {
+		t.Fatal(err)
 	}
 }

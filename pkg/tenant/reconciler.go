@@ -709,32 +709,14 @@ func (r *Reconciler) reconcilePraxis(ctx context.Context, log logr.Logger, mtc *
 		return ctrl.Result{}, meteringErr
 	}
 	tenantNamespace := mtc.GetNamespace()
-	runtimeCandidates, serving, overlayReady, err := r.externalModelServing(
-		ctx, log, plan, tenantID, tenantNamespace, gatewayName, gatewayNamespace, apiTranslation)
+	resources, overlayReady, err := r.splitTenantExtProcResources(
+		ctx, log, mtc, resources, plan, admission, namingID, tenantID, gatewayName, gatewayNamespace,
+		apiTranslation, extProcMaxBodyBytes)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	if !overlayReady {
 		return ctrl.Result{RequeueAfter: constants.NotReadyRequeueInterval}, nil
-	}
-
-	resources, err = SplitPostAuthResources(resources, namingID, gatewayNamespace, tenantNamespace)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("split ExternalModel ExtProc resources: %w", err)
-	}
-	if serving {
-		if err := configureExternalModelExtProc(resources, namingID, tenantNamespace, runtimeCandidates, apiTranslation, extProcMaxBodyBytes); err != nil {
-			return ctrl.Result{}, fmt.Errorf("configure ExternalModel ExtProc: %w", err)
-		}
-	} else {
-		resources = RemoveExternalModelResources(resources, namingID)
-	}
-	// Project the shared read-only Redis credential only onto the shared
-	// Gateway-namespace Deployment: after the split, the tenant-local
-	// ExternalModel copy must not reference a Secret that exists only in the
-	// Gateway namespace (its Pods would never start).
-	if err := configureSharedAdmissionCredential(resources, namingID, gatewayNamespace, admission); err != nil {
-		return ctrl.Result{}, fmt.Errorf("configure metering credential: %w", err)
 	}
 	extProcMaxRequests := resolveExtProcMaxRequests(mtc, log)
 	if err := configureExtProcConcurrency(resources, extProcMaxRequests); err != nil {
@@ -920,6 +902,52 @@ func (r *Reconciler) advanceHandover(
 		return false, ctrl.Result{}, err
 	}
 	return true, ctrl.Result{}, nil
+}
+
+// splitTenantExtProcResources resolves the tenant's ExternalModel runtime,
+// splits the rendered resources between the gateway and tenant namespaces, and
+// applies the tenant-local processor plus the shared metering projection.
+// overlayReady is false until the routing overlay exists; the caller requeues.
+func (r *Reconciler) splitTenantExtProcResources(
+	ctx context.Context,
+	log logr.Logger,
+	mtc *unstructured.Unstructured,
+	resources []unstructured.Unstructured,
+	plan praxisPlan,
+	admission *AdmissionConfig,
+	namingID, tenantID, gatewayName, gatewayNamespace string,
+	apiTranslation bool,
+	extProcMaxBodyBytes int64,
+) ([]unstructured.Unstructured, bool, error) {
+	tenantNamespace := mtc.GetNamespace()
+	runtimeCandidates, serving, overlayReady, err := r.externalModelServing(
+		ctx, log, plan, tenantID, tenantNamespace, gatewayName, gatewayNamespace, apiTranslation)
+	if err != nil {
+		return nil, false, err
+	}
+	if !overlayReady {
+		return nil, false, nil
+	}
+
+	resources, err = SplitPostAuthResources(resources, namingID, gatewayNamespace, tenantNamespace)
+	if err != nil {
+		return nil, false, fmt.Errorf("split ExternalModel ExtProc resources: %w", err)
+	}
+	if serving {
+		if err := configureExternalModelExtProc(resources, namingID, tenantNamespace, runtimeCandidates, apiTranslation, extProcMaxBodyBytes); err != nil {
+			return nil, false, fmt.Errorf("configure ExternalModel ExtProc: %w", err)
+		}
+	} else {
+		resources = RemoveExternalModelResources(resources, namingID)
+	}
+	// Project the shared read-only Redis credential and open the Redis egress
+	// only on the shared Gateway-namespace ExtProc: after the split, the
+	// tenant-local ExternalModel copy must not reference a Secret that exists
+	// only in the Gateway namespace (its Pods would never start).
+	if err := configureMeteringRuntime(resources, admission, namingID, gatewayNamespace); err != nil {
+		return nil, false, err
+	}
+	return resources, true, nil
 }
 
 // pluginsMigrationGateResult maps an ensurePluginsConfigMapMigrationAllowed
