@@ -135,7 +135,7 @@ func TestConfigureSharedExtProcHonorsResponseBodyModeAnnotation(t *testing.T) {
 				}},
 				sharedEnvoyFilterFixture(tenantID, gatewayNamespace),
 			}
-			if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, false, DefaultExtProcMaxBodyBytes, mode); err != nil {
+			if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, false, DefaultExtProcMaxBodyBytes, mode, nil); err != nil {
 				t.Fatal(err)
 			}
 			assertSharedResponseMode(t, resources[2], mode, false)
@@ -163,7 +163,7 @@ func TestConfigureSharedExtProcRejectsNoneWithAPITranslation(t *testing.T) {
 		sharedEnvoyFilterFixture(tenantID, gatewayNamespace),
 	}
 	mode := constrainExtProcResponseBodyMode("NONE", true, false, logr.Discard())
-	if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, true, DefaultExtProcMaxBodyBytes, mode); err != nil {
+	if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, true, DefaultExtProcMaxBodyBytes, mode, nil); err != nil {
 		t.Fatal(err)
 	}
 	assertSharedResponseMode(t, resources[2], DefaultExtProcResponseBodyMode, true)

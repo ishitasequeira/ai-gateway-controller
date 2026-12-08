@@ -319,7 +319,7 @@ func TestExtprocCredentialsRejectsUnsupportedAuth(t *testing.T) {
 }
 
 func TestSharedExtProcConfigDefaultOff(t *testing.T) {
-	config := sharedExtProcConfig(false, DefaultExtProcMaxBodyBytes)
+	config := sharedExtProcConfig(false, DefaultExtProcMaxBodyBytes, nil)
 	if strings.Contains(config, "anthropic_messages_to_chat_completions") || strings.Contains(config, "path_rewrite") {
 		t.Fatalf("default-off shared chain unexpectedly contains translation:\n%s", config)
 	}
@@ -345,7 +345,7 @@ func TestGeneratedExtProcConfigsDisableMetricsAuth(t *testing.T) {
 	want := "  metrics_auth:\n    enabled: false\n"
 	for _, apiTranslation := range []bool{false, true} {
 		t.Run(fmt.Sprintf("shared/apiTranslation=%t", apiTranslation), func(t *testing.T) {
-			config := sharedExtProcConfig(apiTranslation, DefaultExtProcMaxBodyBytes)
+			config := sharedExtProcConfig(apiTranslation, DefaultExtProcMaxBodyBytes, nil)
 			if !strings.Contains(config, want) {
 				t.Fatalf("shared chain must disable metrics auth:\n%s", config)
 			}
@@ -368,13 +368,13 @@ func TestGeneratedExtProcConfigsDisableMetricsAuth(t *testing.T) {
 func TestSharedExtProcConfigHasHeadersGuard(t *testing.T) {
 	for _, apiTranslation := range []bool{false, true} {
 		t.Run(fmt.Sprintf("apiTranslation=%t", apiTranslation), func(t *testing.T) {
-			assertSharedConfigHasLeadingHeadersGuard(t, sharedExtProcConfig(apiTranslation, DefaultExtProcMaxBodyBytes))
+			assertSharedConfigHasLeadingHeadersGuard(t, sharedExtProcConfig(apiTranslation, DefaultExtProcMaxBodyBytes, nil))
 		})
 	}
 }
 
 func TestSharedExtProcConfigUsesRegisteredOrderedMessagesFilters(t *testing.T) {
-	config := sharedExtProcConfig(true, DefaultExtProcMaxBodyBytes)
+	config := sharedExtProcConfig(true, DefaultExtProcMaxBodyBytes, nil)
 	ordered := []string{
 		"filter: headers",
 		"filter: request_id",
@@ -502,7 +502,7 @@ func TestConfigureSharedExtProcDoesNotRewriteExternalModelResources(t *testing.T
 			"data":     map[string]any{"extproc.yaml": "external-model-chain"},
 		}},
 	}
-	if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, true, DefaultExtProcMaxBodyBytes, DefaultExtProcResponseBodyMode); err != nil {
+	if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, true, DefaultExtProcMaxBodyBytes, DefaultExtProcResponseBodyMode, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, _, err := unstructured.NestedStringMap(resources[0].Object, "data")
@@ -546,7 +546,7 @@ func TestConfigureSharedExtProcKeepsDefaultResponseModeWhenTranslationIsOff(t *t
 		}},
 		sharedEnvoyFilterFixture(tenantID, gatewayNamespace),
 	}
-	if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, false, DefaultExtProcMaxBodyBytes, DefaultExtProcResponseBodyMode); err != nil {
+	if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, false, DefaultExtProcMaxBodyBytes, DefaultExtProcResponseBodyMode, nil); err != nil {
 		t.Fatal(err)
 	}
 	assertSharedResponseMode(t, resources[2], "STREAMED", false)
@@ -587,7 +587,7 @@ func TestTranslationSettingsToggleWithoutStaleRenderedState(t *testing.T) {
 	}
 	candidates := []envelope.Candidate{{Cluster: "provider-openai"}}
 	for _, enabled := range []bool{false, true, false} {
-		if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, enabled, DefaultExtProcMaxBodyBytes, DefaultExtProcResponseBodyMode); err != nil {
+		if err := configureSharedExtProc(resources, tenantID, gatewayNamespace, enabled, DefaultExtProcMaxBodyBytes, DefaultExtProcResponseBodyMode, nil); err != nil {
 			t.Fatalf("configure shared ExtProc with translation=%t: %v", enabled, err)
 		}
 		if err := configureExternalModelExtProc(resources, tenantID, "tenant-a", candidates, enabled, DefaultExtProcMaxBodyBytes); err != nil {

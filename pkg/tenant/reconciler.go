@@ -696,15 +696,13 @@ func (r *Reconciler) reconcilePraxis(ctx context.Context, log logr.Logger, mtc *
 		log.Error(err, "cannot render praxis-extproc resources for this tenant name; will not retry until the tenant changes")
 		return ctrl.Result{}, nil
 	}
-	apiTranslation, err := APITranslationEnabled(mtc)
+	apiTranslation, extProcMaxBodyBytes, extProcResponseBodyMode, err := resolveSharedExtProcSettings(mtc, log)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("read authoritative MaaS apiTranslation setting: %w", err)
+		return ctrl.Result{}, err
 	}
-	extProcMaxBodyBytes := resolveExtProcMaxBodyBytes(mtc, log)
-	extProcResponseBodyMode := constrainExtProcResponseBodyMode(
-		resolveExtProcResponseBodyMode(mtc, log), apiTranslation, false, log)
-	if err := configureSharedExtProc(resources, namingID, gatewayNamespace, apiTranslation, extProcMaxBodyBytes, extProcResponseBodyMode); err != nil {
-		return ctrl.Result{}, fmt.Errorf("configure shared ExtProc: %w", err)
+	if err := configurePraxisChain(mtc, aitenant, resources, namingID, gatewayNamespace,
+		apiTranslation, extProcMaxBodyBytes, extProcResponseBodyMode); err != nil {
+		return ctrl.Result{}, err
 	}
 	tenantNamespace := mtc.GetNamespace()
 	runtimeCandidates, serving, overlayReady, err := r.externalModelServing(

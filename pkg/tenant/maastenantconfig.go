@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,6 +55,50 @@ func UsesPraxis(mtc *unstructured.Unstructured) bool {
 	default:
 		return true
 	}
+}
+
+// AdmissionConfig is the per-tenant metering admission configuration rendered
+// into the Praxis chain and mounted as a credential file.
+type AdmissionConfig struct {
+	Tenant       string
+	FailOpen     bool
+	TimeoutMS    int
+	RedisURLFile string
+	SecretName   string
+}
+
+// AdmissionConfigFor builds the admission configuration for a tenant.
+// Metering is enabled for every tenant once the component is installed;
+// per-tenant annotations only override the failure policy and timeout.
+// Malformed overrides fail closed (an error rather than a silent default) so a
+// typo cannot silently flip the tenant to fail-open.
+func AdmissionConfigFor(mtc *unstructured.Unstructured, tenant string) (*AdmissionConfig, error) {
+	if tenant == "" {
+		return nil, errors.New("metering tenancy requires a non-empty tenant identifier")
+	}
+	cfg := &AdmissionConfig{
+		Tenant:       tenant,
+		FailOpen:     false,
+		TimeoutMS:    DefaultMeteringTimeoutMS,
+		RedisURLFile: MeteringCredentialDir + "/" + MeteringRedisURLFile,
+		SecretName:   MeteringRedisCredentialSecretName,
+	}
+	annotations := mtc.GetAnnotations()
+	if raw, ok := annotations[AnnotationMeteringFailOpen]; ok {
+		value, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("annotation %s must be a boolean, got %q", AnnotationMeteringFailOpen, raw)
+		}
+		cfg.FailOpen = value
+	}
+	if raw, ok := annotations[AnnotationMeteringTimeout]; ok {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value <= 0 {
+			return nil, fmt.Errorf("annotation %s must be a positive integer, got %q", AnnotationMeteringTimeout, raw)
+		}
+		cfg.TimeoutMS = value
+	}
+	return cfg, nil
 }
 
 // APITranslationEnabled reads the authoritative MaaS-owned translation

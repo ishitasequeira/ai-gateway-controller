@@ -80,6 +80,30 @@ const (
 	// PayloadProcessingBackendIPP to opt back into maas-controller legacy IPP.
 	AnnotationPayloadProcessingType = "maas.opendatahub.io/payload-processing-type"
 
+	// AnnotationMeteringFailOpen controls admission behavior when Redis cannot
+	// be read. "true" admits the request; anything else (the default) fails
+	// closed.
+	AnnotationMeteringFailOpen = "maas.opendatahub.io/metering-fail-open"
+
+	// AnnotationMeteringTimeout bounds one admission read in milliseconds.
+	AnnotationMeteringTimeout = "maas.opendatahub.io/metering-timeout-ms"
+
+	// DefaultMeteringTimeoutMS is the admission read timeout when the tenant
+	// does not override it.
+	DefaultMeteringTimeoutMS = 50
+
+	// MeteringCredentialDir is the read-only mount path for the tenant's Redis
+	// credential inside the Praxis pod.
+	MeteringCredentialDir = "/etc/praxis/metering" //nolint:gosec // fixed non-secret mount path
+
+	// MeteringRedisURLFile is the mounted file name the admission filter reads.
+	MeteringRedisURLFile = "redis-url"
+
+	// MeteringRedisCredentialSecretName is the single shared secret holding the
+	// Redis URL used by every tenant's admission read. The endpoint is not
+	// per-tenant; tenant isolation rests on the identity carried in the read.
+	MeteringRedisCredentialSecretName = "metering-redis-credential" //nolint:gosec // secret name, not a credential value
+
 	// AnnotationPayloadProcessingStatus coordinates the payload-processing
 	// backend swap handshake with maas-controller. It lives only on
 	// MaasTenantConfig (mirrors maas-controller's tenantreconcile.
