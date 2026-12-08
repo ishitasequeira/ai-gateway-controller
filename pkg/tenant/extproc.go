@@ -320,7 +320,9 @@ func sharedExtProcConfig(apiTranslation bool, maxBodyBytes int64, admission *Adm
 		fmt.Fprintf(&b, "        redis_url_file: %s\n", admission.RedisURLFile)
 		fmt.Fprintf(&b, "        redis_username_file: %s\n", admission.UsernameFile)
 		fmt.Fprintf(&b, "        redis_password_file: %s\n", admission.PasswordFile)
-		fmt.Fprintf(&b, "        tenant: %s\n", admission.Tenant)
+		// Quote the tenant so namespace names that YAML would otherwise read
+		// as null, an integer, or a boolean still reach the filter as strings.
+		fmt.Fprintf(&b, "        tenant: %q\n", admission.Tenant)
 		fmt.Fprintf(&b, "        fail_open: %t\n", admission.FailOpen)
 		fmt.Fprintf(&b, "        timeout_ms: %d\n", admission.TimeoutMS)
 	}

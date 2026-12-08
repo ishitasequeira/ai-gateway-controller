@@ -700,9 +700,13 @@ func (r *Reconciler) reconcilePraxis(ctx context.Context, log logr.Logger, mtc *
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := configurePraxisChain(mtc, aitenant, resources, namingID, gatewayNamespace,
-		apiTranslation, extProcMaxBodyBytes, extProcResponseBodyMode); err != nil {
-		return ctrl.Result{}, err
+	// admission carries the chain configuration (default fail-closed when a
+	// per-tenant override is malformed) and meteringErr the override error to
+	// report after the apply, so a typo never leaves the previous chain applied.
+	admission, meteringErr := configurePraxisChain(mtc, aitenant, resources, namingID, gatewayNamespace,
+		apiTranslation, extProcMaxBodyBytes, extProcResponseBodyMode)
+	if admission == nil {
+		return ctrl.Result{}, meteringErr
 	}
 	tenantNamespace := mtc.GetNamespace()
 	runtimeCandidates, serving, overlayReady, err := r.externalModelServing(
@@ -724,6 +728,13 @@ func (r *Reconciler) reconcilePraxis(ctx context.Context, log logr.Logger, mtc *
 		}
 	} else {
 		resources = RemoveExternalModelResources(resources, namingID)
+	}
+	// Project the shared read-only Redis credential only onto the shared
+	// Gateway-namespace Deployment: after the split, the tenant-local
+	// ExternalModel copy must not reference a Secret that exists only in the
+	// Gateway namespace (its Pods would never start).
+	if err := configureSharedAdmissionCredential(resources, tenantID, gatewayNamespace, admission); err != nil {
+		return ctrl.Result{}, fmt.Errorf("configure metering credential: %w", err)
 	}
 	extProcMaxRequests := resolveExtProcMaxRequests(mtc, log)
 	if err := configureExtProcConcurrency(resources, extProcMaxRequests); err != nil {
@@ -848,6 +859,11 @@ func (r *Reconciler) reconcilePraxis(ctx context.Context, log logr.Logger, mtc *
 	resync, err := r.finishStandbyDrain(ctx, log, mtc, tenantID, gatewayNamespace)
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+	if meteringErr != nil {
+		// The fail-closed chain was applied above; report the malformed
+		// override now so the status shows it and the tenant retries once fixed.
+		return ctrl.Result{}, fmt.Errorf("metering admission overrides: %w", meteringErr)
 	}
 	if missingInfraNamespace {
 		// The bypass route names were rendered unqualified; re-apply once the

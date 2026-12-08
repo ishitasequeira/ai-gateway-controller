@@ -75,11 +75,11 @@ type AdmissionConfig struct {
 // per-tenant annotations only override the failure policy and timeout.
 // Malformed overrides fail closed (an error rather than a silent default) so a
 // typo cannot silently flip the tenant to fail-open.
-func AdmissionConfigFor(mtc *unstructured.Unstructured, tenant string) (*AdmissionConfig, error) {
-	if tenant == "" {
-		return nil, errors.New("metering tenancy requires a non-empty tenant identifier")
-	}
-	cfg := &AdmissionConfig{
+// DefaultAdmissionConfig is the fail-closed admission configuration. It is
+// also the configuration applied when a per-tenant override is malformed, so a
+// typo never leaves an earlier fail-open chain running.
+func DefaultAdmissionConfig(tenant string) *AdmissionConfig {
+	return &AdmissionConfig{
 		Tenant:               tenant,
 		FailOpen:             false,
 		TimeoutMS:            DefaultMeteringTimeoutMS,
@@ -88,8 +88,21 @@ func AdmissionConfigFor(mtc *unstructured.Unstructured, tenant string) (*Admissi
 		PasswordFile:         MeteringCredentialDir + "/" + MeteringRedisPasswordFile,
 		CredentialSecretName: MeteringRedisCredentialSecretPrefix + tenant,
 	}
+}
+
+func AdmissionConfigFor(mtc *unstructured.Unstructured, tenant string) (*AdmissionConfig, error) {
+	if tenant == "" {
+		return nil, errors.New("metering tenancy requires a non-empty tenant identifier")
+	}
+	cfg := DefaultAdmissionConfig(tenant)
 	annotations := mtc.GetAnnotations()
 	if raw, ok := annotations[AnnotationMeteringFailOpen]; ok {
+		// Only the documented "true"/"false" spelling is accepted:
+		// strconv.ParseBool also accepts "1", "t", "TRUE", and similar
+		// variants that the API contract does not define.
+		if raw != "true" && raw != "false" {
+			return nil, fmt.Errorf("annotation %s must be true or false, got %q", AnnotationMeteringFailOpen, raw)
+		}
 		value, err := strconv.ParseBool(raw)
 		if err != nil {
 			return nil, fmt.Errorf("annotation %s must be a boolean, got %q", AnnotationMeteringFailOpen, raw)

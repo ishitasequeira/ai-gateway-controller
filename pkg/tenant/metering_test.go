@@ -1,6 +1,7 @@
 package tenant
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -50,8 +51,9 @@ func TestAdmissionConfigForOverrides(t *testing.T) {
 
 func TestAdmissionConfigForRejectsMalformedOverrides(t *testing.T) {
 	for name, annotations := range map[string]map[string]string{
-		"fail-open": {AnnotationMeteringFailOpen: "yes"},
-		"timeout":   {AnnotationMeteringTimeout: "-5"},
+		"fail-open":         {AnnotationMeteringFailOpen: "yes"},
+		"fail-open-numeric": {AnnotationMeteringFailOpen: "1"},
+		"timeout":           {AnnotationMeteringTimeout: "-5"},
 	} {
 		if _, err := AdmissionConfigFor(meteringTenantConfig(annotations), "ai-tenant-acme"); err == nil {
 			t.Fatalf("%s: expected an error for malformed annotation", name)
@@ -77,7 +79,7 @@ func TestSharedExtProcConfigRendersAdmission(t *testing.T) {
 		"redis_url_file: " + cfg.RedisURLFile,
 		"redis_username_file: " + cfg.UsernameFile,
 		"redis_password_file: " + cfg.PasswordFile,
-		"tenant: ai-tenant-acme",
+		`tenant: "ai-tenant-acme"`,
 		"fail_open: false",
 		"timeout_ms: 50",
 	} {
@@ -87,6 +89,102 @@ func TestSharedExtProcConfigRendersAdmission(t *testing.T) {
 	}
 	if strings.Contains(sharedExtProcConfig(false, DefaultExtProcMaxBodyBytes, nil), "filter: admission") {
 		t.Fatal("admission filter must be absent when no admission config is supplied")
+	}
+}
+
+func TestResolveMeteringAdmissionMalformedOverrideFailsClosed(t *testing.T) {
+	aitenant := NewAITenant()
+	aitenant.Object["status"] = map[string]any{"tenantNamespace": "ai-tenant-acme"}
+	mtc := meteringTenantConfig(map[string]string{
+		AnnotationMeteringFailOpen: "true",
+		AnnotationMeteringTimeout:  "not-a-number",
+	})
+
+	admission, err := resolveMeteringAdmission(mtc, aitenant)
+	if err == nil {
+		t.Fatal("expected a validation error for the malformed override")
+	}
+	if admission == nil {
+		t.Fatal("expected the fail-closed default configuration alongside the error")
+	}
+	if admission.FailOpen || admission.TimeoutMS != DefaultMeteringTimeoutMS {
+		t.Fatalf("expected fail-closed defaults, got %+v", admission)
+	}
+	if admission.Tenant != "ai-tenant-acme" {
+		t.Fatalf("unexpected tenant: %q", admission.Tenant)
+	}
+}
+
+func TestResolveMeteringAdmissionRequiresTenantNamespace(t *testing.T) {
+	if admission, err := resolveMeteringAdmission(meteringTenantConfig(nil), NewAITenant()); err == nil || admission != nil {
+		t.Fatalf("expected a hard error without status.tenantNamespace, got %+v, %v", admission, err)
+	}
+}
+
+// The shared credential must be projected only onto the Gateway-namespace
+// Deployment: the tenant-local ExternalModel copy is created by the split and
+// must not reference a Secret that exists only in the Gateway namespace.
+func TestConfigureSharedAdmissionCredentialSkipsExternalModelCopy(t *testing.T) {
+	tenantID := "redteam"
+	gatewayNamespace := "openshift-ingress"
+	tenantNamespace := "ai-tenant-redteam"
+	blob, err := json.Marshal(map[string]any{
+		"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": map[string]any{
+			"name":      PayloadProcessingDeploymentName(tenantID),
+			"namespace": gatewayNamespace,
+			"labels":    map[string]any{LabelTenantInstance: PayloadProcessingDeploymentName(tenantID)},
+		},
+		"spec": map[string]any{"template": map[string]any{
+			"spec": map[string]any{
+				"volumes": []any{
+					map[string]any{"name": "plugins-config-volume", "configMap": map[string]any{"name": "plugins"}},
+					map[string]any{"name": "tls", "secret": map[string]any{"secretName": "tls"}},
+				},
+				"containers": []any{map[string]any{"name": "praxis-extproc"}},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared unstructured.Unstructured
+	if err := shared.UnmarshalJSON(blob); err != nil {
+		t.Fatal(err)
+	}
+	resources, err := SplitPostAuthResources([]unstructured.Unstructured{shared}, tenantID, gatewayNamespace, tenantNamespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &AdmissionConfig{Tenant: "ai-tenant-redteam", CredentialSecretName: MeteringRedisCredentialSecretPrefix + "ai-tenant-redteam"}
+	if err := configureSharedAdmissionCredential(resources, tenantID, gatewayNamespace, cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, resource := range resources {
+		if resource.GetKind() != "Deployment" {
+			continue
+		}
+		volumes, _, err := unstructured.NestedSlice(resource.Object, "spec", "template", "spec", "volumes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasMetering := false
+		for _, volume := range volumes {
+			entry, _ := volume.(map[string]any)
+			if entry["name"] == "metering-credentials" || entry["name"] == "metering-redis-url" {
+				hasMetering = true
+			}
+		}
+		switch resource.GetName() {
+		case PayloadProcessingDeploymentName(tenantID):
+			if !hasMetering {
+				t.Fatal("shared Deployment is missing the metering credential volumes")
+			}
+		default:
+			if hasMetering {
+				t.Fatalf("%s must not carry the shared metering credential", resource.GetName())
+			}
+		}
 	}
 }
 
