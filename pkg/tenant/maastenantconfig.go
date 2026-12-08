@@ -87,33 +87,36 @@ func DefaultAdmissionConfig(tenant string) *AdmissionConfig {
 // per-tenant annotations only override the failure policy and timeout.
 // Malformed overrides fail closed (an error rather than a silent default) so a
 // typo cannot silently flip the tenant to fail-open.
+//
+// Each override is validated on its own: a malformed fail-open value leaves
+// the fail-closed default in place without discarding a valid timeout, and
+// the configuration is returned alongside the error so the caller applies a
+// closed chain before reporting the typo.
 func AdmissionConfigFor(mtc *unstructured.Unstructured, tenant string) (*AdmissionConfig, error) {
 	if tenant == "" {
 		return nil, errors.New("metering tenancy requires a non-empty tenant identifier")
 	}
 	cfg := DefaultAdmissionConfig(tenant)
 	annotations := mtc.GetAnnotations()
+	var errs []error
 	if raw, ok := annotations[AnnotationMeteringFailOpen]; ok {
 		// Only the documented "true"/"false" spelling is accepted:
 		// strconv.ParseBool also accepts "1", "t", "TRUE", and similar
 		// variants that the API contract does not define.
 		if raw != "true" && raw != "false" {
-			return nil, fmt.Errorf("annotation %s must be true or false, got %q", AnnotationMeteringFailOpen, raw)
+			errs = append(errs, fmt.Errorf("annotation %s must be true or false, got %q", AnnotationMeteringFailOpen, raw))
+		} else {
+			cfg.FailOpen = raw == "true"
 		}
-		value, err := strconv.ParseBool(raw)
-		if err != nil {
-			return nil, fmt.Errorf("annotation %s must be a boolean, got %q", AnnotationMeteringFailOpen, raw)
-		}
-		cfg.FailOpen = value
 	}
 	if raw, ok := annotations[AnnotationMeteringTimeout]; ok {
-		value, err := strconv.Atoi(raw)
-		if err != nil || value <= 0 {
-			return nil, fmt.Errorf("annotation %s must be a positive integer, got %q", AnnotationMeteringTimeout, raw)
+		if value, err := strconv.Atoi(raw); err != nil || value <= 0 {
+			errs = append(errs, fmt.Errorf("annotation %s must be a positive integer, got %q", AnnotationMeteringTimeout, raw))
+		} else {
+			cfg.TimeoutMS = value
 		}
-		cfg.TimeoutMS = value
 	}
-	return cfg, nil
+	return cfg, errors.Join(errs...)
 }
 
 // APITranslationEnabled reads the authoritative MaaS-owned translation

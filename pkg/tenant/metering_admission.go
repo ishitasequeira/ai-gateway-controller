@@ -83,7 +83,10 @@ func resolveMeteringAdmission(
 	}
 	admission, err := AdmissionConfigFor(mtc, tenantKey)
 	if err != nil {
-		return DefaultAdmissionConfig(tenantKey), fmt.Errorf("read metering admission settings: %w", err)
+		// The returned configuration keeps every valid override and defaults
+		// only the malformed one to its fail-closed value, so the caller can
+		// apply it before reporting the typo.
+		return admission, fmt.Errorf("read metering admission settings: %w", err)
 	}
 	return admission, nil
 }

@@ -92,23 +92,37 @@ func TestSharedExtProcConfigRendersAdmission(t *testing.T) {
 func TestResolveMeteringAdmissionMalformedOverrideFailsClosed(t *testing.T) {
 	aitenant := NewAITenant()
 	aitenant.Object["status"] = map[string]any{"tenantNamespace": "ai-tenant-acme"}
+	// A malformed timeout must not discard the valid fail-open override, and
+	// a malformed fail-open must not discard the valid timeout: each override
+	// is validated on its own, and only the malformed one falls back.
 	mtc := meteringTenantConfig(map[string]string{
 		AnnotationMeteringFailOpen: "true",
 		AnnotationMeteringTimeout:  "not-a-number",
 	})
-
 	admission, err := resolveMeteringAdmission(mtc, aitenant)
 	if err == nil {
 		t.Fatal("expected a validation error for the malformed override")
 	}
 	if admission == nil {
-		t.Fatal("expected the fail-closed default configuration alongside the error")
+		t.Fatal("expected the sanitized configuration alongside the error")
 	}
-	if admission.FailOpen || admission.TimeoutMS != DefaultMeteringTimeoutMS {
-		t.Fatalf("expected fail-closed defaults, got %+v", admission)
+	if !admission.FailOpen || admission.TimeoutMS != DefaultMeteringTimeoutMS {
+		t.Fatalf("expected the valid fail-open override and the default timeout, got %+v", admission)
 	}
 	if admission.Tenant != "ai-tenant-acme" {
 		t.Fatalf("unexpected tenant: %q", admission.Tenant)
+	}
+
+	mtc = meteringTenantConfig(map[string]string{
+		AnnotationMeteringFailOpen: "yes",
+		AnnotationMeteringTimeout:  "250",
+	})
+	admission, err = resolveMeteringAdmission(mtc, aitenant)
+	if err == nil {
+		t.Fatal("expected a validation error for the malformed fail-open override")
+	}
+	if admission.FailOpen || admission.TimeoutMS != 250 {
+		t.Fatalf("expected the fail-closed default and the valid timeout, got %+v", admission)
 	}
 }
 
